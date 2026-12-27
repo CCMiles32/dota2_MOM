@@ -29,6 +29,7 @@ class MomData:
         self.items: dict[str, dict] = self.base["IC"]["items"]
         self.params: dict = self.base["sim"]["params"]
         self._slices: dict[str, dict] = dict(self.base["slices"])
+        self.relic_aug: dict[int, tuple[int, str]] = {}  # souvenir augment -> (its souvenir, what it changes)
         self.heroes: list[tuple[str, str]] = sorted(
             ((h["key"], h["name"]) for h in self._slices["all"]["heroes"]), key=lambda t: t[1]
         )
@@ -45,6 +46,7 @@ class MomData:
         for key, rec in self.items.items():
             for nm in (rec["n"], re.sub(r"\s*\(.*?\)\s*$", "", rec["n"])):
                 self.names.setdefault(norm(nm), key)
+        self._load_relic_map()
 
     def slice(self, key: str) -> dict:
         if key not in self._slices:
@@ -142,6 +144,29 @@ class MomData:
         return None
 
     # ---- souvenirs ---------------------------------------------------------
+    def _load_relic_map(self) -> None:
+        """Tie each souvenir augment to its souvenir, using the project's item list.
+
+        The augments are named after the souvenir's ability ("Relic Deploy Turrets Turrets" belongs to
+        Keen Beacon), so the names alone do not say which souvenir they need.
+        """
+        path = self.dir.parent.parent / "data" / "mom_items.json"
+        if not path.exists():
+            return
+        index = {name: i for i, name in enumerate(self.S) if isinstance(name, str)}
+        recs = list(json.loads(path.read_text(encoding="utf-8")).values())
+        relics = {r["internal_name"].split("relic_", 1)[1]: r["display_name"] for r in recs
+                  if r.get("internal_name", "").startswith("item_dark_carnival_relic_")}
+        for r in recs:
+            internal = r.get("internal_name", "")
+            if not internal.startswith("item_dark_carnival_affix_relic_"):
+                continue
+            rest = internal.split("affix_relic_", 1)[1]
+            stem = max((k for k in relics if rest.startswith(k + "_")), key=len, default=None)
+            aug, souv = index.get(r["display_name"]), index.get(relics.get(stem, ""))
+            if stem and aug is not None and souv is not None:
+                self.relic_aug[aug] = (souv, rest[len(stem) + 1:].replace("_", " "))
+
     def match_souvenir(self, text: str) -> tuple[int | None, float]:
         t = norm(text)
         if len(t) < 5:
@@ -185,6 +210,9 @@ class MomData:
 
     def pretty(self, name: str, hero: str) -> str:
         """'Snapfire Lil Shredder Abilitycooldown Abilitymanacost' -> 'Lil Shredder: Cooldown Mana Cost'."""
+        for aug, (souv, what) in self.relic_aug.items():
+            if self.S[aug] == name:
+                return f"{self.S[souv]}: {what.title()} (souvenir)"
         n = name
         pre = self.hero_prefix(hero) + " "
         souv = n.startswith("Relic ")
@@ -212,6 +240,22 @@ class MomData:
             St |= set(self._tokens(s_))
         if not T:
             return None, "", False
+        # The hero's own ability augments come first: a souvenir can share its name with an ability.
+        own = self._match_ability_scroll(hero, T, St)
+        if own[2]:
+            return own
+        # A souvenir augment is titled with the souvenir's name; its stat lines say which one it is.
+        souv, conf = self.match_souvenir(title)
+        mine = [(aug, what) for aug, (s_, what) in self.relic_aug.items() if s_ == souv] if souv is not None else []
+        if mine:
+            def overlap(what: str) -> int:
+                return sum(1 for w in self._tokens(what) if any(w == t or w.rstrip("s") == t.rstrip("s") for t in St))
+            aug, what = max(mine, key=lambda m: overlap(m[1]))
+            if overlap(what) > 0 or own[0] is None:
+                return aug, self.S[aug], overlap(what) > 0
+        return own
+
+    def _match_ability_scroll(self, hero: str, T: set, St: set) -> tuple[int | None, str, bool]:
         pre = set(self._tokens(self.hero_prefix(hero)))
 
         def same(a: str, b: str) -> bool:
@@ -235,7 +279,7 @@ class MomData:
         return best[2], best[3], best[0] >= 0.5
 
     # ---- best build --------------------------------------------------------
-    def best_build(self, hero: str, diff: str, top: int = 6) -> dict[str, list[tuple[str, float]]]:
+    def best_build(self, hero: str, diff: str, top: int = 6, owned_souvs: set[int] | None = None) -> dict[str, list[tuple[str, float]]]:
         """Highest win-probability items, antiques, augments and souvenirs for a hero."""
         sl = self.slice(diff)
         hd = (sl.get("hd") or {}).get(hero) or (self._slices["all"]["hd"].get(hero) or {})
@@ -252,7 +296,12 @@ class MomData:
         ag = sorted((r for r in hd.get("ag", []) if r[1] >= 80), key=lambda r: -r[3]) or sorted(hd.get("ag", []), key=lambda r: -r[3])
         augments = [(self.pretty(self.S[r[0]], hero), r[3]) for r in ag[:top]]
         souv = sorted(((self.S[int(k)], v) for k, v in (hd.get("ssw") or {}).items()), key=lambda t: -t[1])[:top]
-        return {"Items": items, "Antiques": antiques, "Augments": augments, "Souvenirs": souv}
+        out = {"Items": items, "Antiques": antiques, "Augments": augments, "Souvenirs": souv}
+        if owned_souvs:
+            mine = [(self.pretty(self.S[r[0]], hero), r[3]) for r in sorted(hd.get("ag", []), key=lambda r: -r[3])
+                    if self.scroll_souvenir(self.S[r[0]]) in owned_souvs]
+            out = {"For your souvenirs": mine[:top], **out}
+        return out
 
     # ---- what you own ------------------------------------------------------
     def inventory_names(self) -> dict[str, tuple[str, object]]:
@@ -268,6 +317,9 @@ class MomData:
         """The souvenir an augment belongs to ('Relic Side Gunner Fire Rate' -> Side Gunner), if any."""
         if not scroll_name.startswith("Relic "):
             return None
+        for aug, (souv, _) in self.relic_aug.items():
+            if self.S[aug] == scroll_name:
+                return souv
         t = norm(scroll_name[6:])
         hits = [(len(nm), sidx) for nm, sidx in self.souvenirs.items() if t.startswith(nm)]
         return max(hits)[1] if hits else None

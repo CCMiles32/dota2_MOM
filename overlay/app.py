@@ -128,6 +128,7 @@ class Overlay:
         # What you own: used to skip duplicates and to value parts that combine with your items.
         self.inv_names = self.data.inventory_names()
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
+        self.auto: list[str] = []  # read from the screen on the last press
         self.inv_open = False
         self.inv_btn = tk.Button(root, text="", command=self._toggle_inv, bg="#22252e", fg=FG, bd=0,
                                  activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
@@ -231,6 +232,8 @@ class Overlay:
     def _work(self, frame, origin):
         try:
             shop = read_shop(frame, self.data, self.lib)
+            if shop.inv.hero:  # the hero name printed on the HUD
+                self.hero_var.set(next(n for k, n in self.data.heroes if k == shop.inv.hero))
             hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
             typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
@@ -256,9 +259,11 @@ class Overlay:
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
-        for o in shop.offers:  # the shop itself says what you own: remember it
-            if o.owned and o.kind == "comp" and o.name in self.inv_names and o.name not in self.owned:
-                self._add_owned(o.name)
+        # What the screen shows you have: the HUD inventory and souvenirs, plus rows the shop marks OWNED.
+        self.auto = [self.data.item_name(k) for k in shop.inv.items] + [self.data.S[s] for s in shop.inv.souvenirs]
+        self.auto += [o.name for o in shop.offers if o.owned and o.kind == "comp" and o.name not in self.auto]
+        self._draw_owned()
+        self._fill_build()
         choice = not shop.is_shop
         if choice:
             self.status.config(text=f"{self.hero_var.get()} · choice screen · {len(ranked)} options", fg=MUTED)
@@ -300,7 +305,7 @@ class Overlay:
             price = f"  {o.wpa:+.1f}" if choice else f"  {o.price:,}g"
             tk.Label(line, text=f"{o.name}{price}{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w",
                      justify="left", wraplength=230).pack(side="left")
-        owned = [o.name + (f" ({o.why})" if o.why else "") for o in shop.offers if o.owned]
+        owned = list(dict.fromkeys(o.name for o in shop.offers if o.owned))
         if owned:
             tk.Label(self.result, text="Already owned: " + ", ".join(owned), bg=BG, fg=MUTED, font=("Segoe UI", 8),
                      wraplength=290, justify="left").pack(anchor="w", pady=(3, 0))
@@ -342,17 +347,23 @@ class Overlay:
         self._save()
 
     def _draw_owned(self):
-        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned)}) " + ("▾" if self.inv_open else "▸"))
+        auto = list(dict.fromkeys(n for n in self.auto if n not in self.owned))
+        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned) + len(auto)}) " + ("▾" if self.inv_open else "▸"))
         for w in self.chips.winfo_children():
             w.destroy()
+        for j, name in enumerate(auto):
+            souv = self.inv_names.get(name, ("item",))[0] == "souv"
+            tk.Label(self.chips, text=f"{name} · seen", bg=BG, fg=GOLD if souv else MUTED, font=("Segoe UI", 8), anchor="w"
+                     ).grid(row=j // 2, column=j % 2, sticky="w", padx=(0, 6), pady=1)
+        base = (len(auto) + 1) // 2
         for i, name in enumerate(self.owned):
             souv = self.inv_names[name][0] == "souv"
             tk.Button(self.chips, text=f"{name} ✕", command=lambda n=name: (self.owned.remove(n), self._draw_owned(), self._save()),
                       bg="#2b2f3a", fg=GOLD if souv else FG, bd=0, font=("Segoe UI", 8), padx=4, anchor="w"
-                      ).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 4), pady=1)
+                      ).grid(row=base + i // 2, column=i % 2, sticky="w", padx=(0, 4), pady=1)
 
     def _owned_sets(self) -> tuple[set[str], set[int]]:
-        kinds = [self.inv_names[n] for n in self.owned]
+        kinds = [self.inv_names[n] for n in list(self.owned) + self.auto if n in self.inv_names]
         return {v for k, v in kinds if k == "item"}, {v for k, v in kinds if k == "souv"}
 
     # ---- best build -------------------------------------------------------
@@ -374,7 +385,7 @@ class Overlay:
         diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
         tk.Label(self.build, text=f"Highest win-rate gain for {self.hero_var.get()} ({self.diff_var.get()})", bg=BG,
                  fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
-        for section, rows in self.data.best_build(hero, diff).items():
+        for section, rows in self.data.best_build(hero, diff, owned_souvs=self._owned_sets()[1]).items():
             if not rows:
                 continue
             tk.Label(self.build, text=section.upper(), bg=BG, fg=GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))

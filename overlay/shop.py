@@ -16,6 +16,7 @@ import numpy as np
 
 import ocr
 from icons import Det, IconLib
+from inventory import Inventory, SouvenirLib, read_inventory
 from mom_data import MomData
 
 # Icon widths as a fraction of the distance between two shop columns
@@ -51,6 +52,7 @@ class Offer:
     own_wpa: float = 0.0  # the offer's own record, before build-path adjustments
     toward: str = ""  # the item this part builds into
     why: str = ""  # short reason shown to the player
+    pinned: bool = False  # the player pinned this build target in the shop
 
 
 @dataclass
@@ -61,6 +63,7 @@ class Shop:
     unit: float | None = None
     notes: list[str] = field(default_factory=list)
     lines: list = field(default_factory=list)  # every text line read, kept for non-shop screens
+    inv: Inventory = field(default_factory=Inventory)  # what the HUD shows the player has
     is_shop: bool = False
 
 
@@ -84,6 +87,9 @@ def _pick(cands: list[tuple[float, int]], tol: float) -> int | None:
     edge = max(e for e, _ in cands)
     near = [v for e, v in cands if edge - e <= tol]
     return max(set(near), key=lambda v: (near.count(v), -near.index(v)))
+
+
+_SOUV_LIB: tuple | None = None
 
 
 def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
@@ -125,7 +131,8 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         shop.gold = _read_gold(bgr, reroll, unit, [n for ln in cands if (n := _last_number(ln.text)) is not None])
 
     # Right-hand panel (augments / limited time offers / lives) starts left of its headings
-    heads = [ln for ln in lines if re.search(r"AUGMENTS|LIMITED\s*TIME|LIVES", ln.text, re.I)]
+    # (an item tooltip open over the shop has its own AUGMENTS heading, further left: ignore that one)
+    heads = [ln for ln in lines if re.search(r"AUGMENTS|LIMITED\s*TIME|LIVES", ln.text, re.I) and ln.x > totals[-1].cx + 0.35 * unit]
     panel_x = (min(ln.x for ln in heads) - 0.28 * unit) if heads else (totals[-1].cx + 0.55 * unit)
     lto_head = next((ln for ln in lines if re.search(r"LIMITED\s*TIME", ln.text, re.I)), None)
     lives_head = next((ln for ln in lines if re.fullmatch(r"\s*LIVES\s*", ln.text, re.I)), None)
@@ -221,8 +228,14 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         shop.offers.append(Offer("", data.S[sidx], "souv", x, y, w, w * 64 / 88, seen_by="text", sidxs=[sidx]))
 
     # Prices: the number printed just below the name (below the box for limited time offers).
+    global _SOUV_LIB
+    if _SOUV_LIB is None or _SOUV_LIB[0] is not data:
+        _SOUV_LIB = (data, SouvenirLib(data))
+    shop.inv = read_inventory(bgr, lines, data, lib, _SOUV_LIB[1])
+
     # Only numbers that are believable for the item count, which throws out misread digits.
     num_lines = [ln for ln in lines if not re.search(r"[:%]", ln.text) and _numbers(ln.text)]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     for o in shop.offers:
         o.column = column_of(o.x + o.w / 2) if o.kind in ("card", "comp") else len(totals)
         if o.key:
@@ -231,10 +244,12 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         is_lto = o.kind in ("lto", "souv")
         if o.kind == "card":
             o.price = _last_number(totals[o.column].text.split(":")[-1])
+            o.pinned = _is_pinned(hsv, o)
         else:
             y0, y1 = (o.y + o.h * 0.9, o.y + o.h + 0.2 * unit) if is_lto else (o.y + o.h * 0.3, o.y + o.h * 1.1)
             x0, x1 = (o.x, o.x + 0.9 * unit) if is_lto else (o.x + o.w * 0.4, o.x + o.w + 0.5 * unit)
-            lo, hi = (0.45 * listed, (1.25 if is_lto else 3.2) * listed) if listed else (0, 99999)
+            # An item sold with an augment on it costs its own price plus the augment's.
+            lo, hi = (0.45 * listed, 1.25 * listed if is_lto else max(3.2 * listed, listed + 1300)) if listed else (0, 99999)
             cand = []
             for ln in num_lines:
                 if y0 < ln.cy < y1 and x0 - 0.02 * unit < ln.x < x1:
@@ -255,7 +270,22 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         aug_bottom = lto_head.y if lto_head else (lives_head.y if lives_head else bottom)
         _read_augment_panel(shop, [ln for ln in lines if ln.cx > panel_x and aug_top < ln.cy < aug_bottom], len(totals))
     shop.offers.sort(key=lambda o: (o.column, o.y))
+    if shop.inv.gold is not None:
+        if shop.gold is None:
+            shop.gold = shop.inv.gold
+        elif shop.gold != shop.inv.gold:
+            shop.notes.append(f"gold reads {shop.gold:,} in the shop and {shop.inv.gold:,} on the HUD: check it")
     return shop
+
+
+def _is_pinned(hsv: np.ndarray, card: Offer) -> bool:
+    """The pin button above a build card's picture turns bright blue-purple when the player pins it."""
+    cx = card.x + card.w / 2
+    reg = hsv[max(0, int(card.y - 0.85 * card.h)) : max(0, int(card.y - 0.1 * card.h)), max(0, int(cx - 0.4 * card.h)) : int(cx + 0.4 * card.h)]
+    if reg.size == 0:
+        return False
+    lit = (reg[..., 0] > 108) & (reg[..., 0] < 145) & (reg[..., 1] > 80) & (reg[..., 2] > 150)
+    return float(lit.mean()) > 0.06
 
 
 RARITIES = ("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "ELDRITCH")
@@ -358,7 +388,8 @@ def _cy(self: Offer) -> float:
 Offer.cy_ = _cy  # type: ignore[attr-defined]
 
 
-PART_OWN_WEIGHT = 0.5  # how much of a part's own record counts next to the item it builds into
+PIN_BONUS = 1.5  # parts of a build target you pinned count this much more
+PART_OWN_WEIGHT = 0.25  # how much of a part's own record counts next to the item it builds into
 UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less than one you can
 
 
@@ -374,9 +405,12 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
     Offers you cannot afford, or that are worth less than keeping the gold, get 0. Things you already own
     are left out. Pass `gold` to override the amount read from the screen.
     """
+    # What the HUD shows is added to whatever the caller already knows the player has.
+    owned_items = set(owned_items or ()) | set(shop.inv.items)
+    owned_souvs = set(owned_souvs or ()) | set(shop.inv.souvenirs)
+    souvs_known = bool(owned_souvs) or shop.inv.seen
     if not shop.is_shop:
-        return score_choices(shop, data, hero, diff, owned_souvs or set())
-    owned_items, owned_souvs = owned_items or set(), owned_souvs or set()
+        return score_choices(shop, data, hero, diff, owned_souvs)
     act = shop.stage or (1 if rnd is None else (1 if rnd <= 4 else 2 if rnd <= 9 else 3))
     gold = shop.gold if gold is None else gold
     hurdle = data.buy_hurdle(act)
@@ -395,10 +429,12 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
                 w, src = data.lookup_wpa(hero, diff, act, rnd, "scroll", [sidx])
                 o.aug_name, o.aug_wpa = data.pretty(name, hero), w
                 need = data.scroll_souvenir(name)
-                if need is not None and owned_souvs and need not in owned_souvs:
+                if need is not None and souvs_known and need not in owned_souvs:
                     o.aug_wpa, o.why = 0.0, f"needs {data.S[need]}, which you don't have"
-                elif need is not None and not owned_souvs:
+                elif need is not None and not souvs_known:
                     o.why = f"only useful if you have {data.S[need]}"
+                elif need is not None:
+                    o.why = f"upgrades your {data.S[need]}"
                 if o.kind == "aug":
                     o.name, o.sidxs, o.wpa, o.source = "Augment: " + o.aug_name, [sidx], o.aug_wpa, src + ("" if exact else ", closest match")
             elif o.kind == "aug":
@@ -411,9 +447,10 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             build, o.wpa = 0.0, PART_OWN_WEIGHT * o.own_wpa
             if card is not None and card.price:
                 can_finish = gold is None or card.price <= gold
-                build = card.wpa * min(1.0, (o.price or 0) / card.price) * (1.0 if can_finish else UNFINISHED_DISCOUNT)
+                weight = PIN_BONUS if card.pinned else (1.0 if can_finish else UNFINISHED_DISCOUNT)
+                build = card.wpa * min(1.0, (o.price or 0) / card.price) * weight
                 o.toward = card.name
-                o.why = f"toward {card.name} ({card.wpa:+.1f})" + ("" if can_finish else ", can't finish yet")
+                o.why = f"toward {card.name} ({card.wpa:+.1f})" + (", pinned" if card.pinned else "" if can_finish else ", can't finish yet")
             up = data.upgrade_with_owned(hero, diff, act, o.key, owned_items) if o.key else None
             if up and up[0] > build:
                 build, o.toward, o.why = up[0], up[1], f"makes {up[1]} with your {up[2]}"

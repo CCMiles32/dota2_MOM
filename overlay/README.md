@@ -41,14 +41,17 @@ land off target; the list in the overlay is still right.
   items carrying an Eldritch penalty say so. Things you already own are listed separately and get no points.
 - **Gold**: read from the screen. If it reads wrong or is missing, type your gold in the Gold box; leave it
   blank to go back to reading it.
-- **My items & souvenirs**: type a name and press Enter to add what you are carrying; click an entry to
-  remove it; "New run" clears the list. Parts the shop marks OWNED are added for you. The list is used to
-  value parts that combine with your items, to skip duplicates, and to ignore souvenir augments for
-  souvenirs you do not have.
+- **Your hero, gold, items and souvenirs are read off the HUD** each time you press the button: the hero
+  name above the portrait, the gold counter, the item pictures in your inventory and the round souvenir
+  pictures under SOUVENIRS. They show in "My items & souvenirs" marked "seen". Add anything it missed by
+  typing the name and pressing Enter (stash and backpack items, for example); "New run" clears what you typed.
+- **Pinned build targets count more.** Pin a build card in the shop and its parts score higher.
+- **What you own changes the scores**: a part that combines with one of your items is valued by the item
+  it makes, duplicates of what you have get 0, and a souvenir augment only scores if you own its souvenir.
 - **Souvenir or augment screens**: press the button on Crumpy's free souvenir pick at the start, or on the
   reward after a boss (souvenirs versus a random souvenir augment), and the cards are ranked the same way,
   out of 100, with the cost printed on each card shown beside it.
-- **Best build**: opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
+- **Best build**: starts with the augments for the souvenirs you own, then opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
   for your hero at the chosen difficulty, so you can see what to build toward.
 
 Run `python setup_data.py` again whenever you want fresher win-rate data.
@@ -76,7 +79,10 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - Eldritch penalties are shown but do not lower an item's score.
 - The build targets at the top are read but get no points: you buy their parts, not the target.
 - When a price cannot be read, the item's normal price is used.
-- Your inventory is typed in, not read from the screen.
+- Augments already on your items are not read (the game only shows them in tooltips).
+- The data has no record of which items win with which souvenir, so "building around a souvenir" means
+  its own augments are valued and listed first under Best build; item scores do not change with it.
+- An item tooltip left open over the shop can be read as an extra offer.
 - The souvenir screens (Crumpy's free souvenir at the start and reward after each boss) were tuned on
   frames from gameplay videos. Other event stalls are matched by name only and are untested.
 
