@@ -5,10 +5,12 @@ Reads only pixels: text with Windows OCR, item icons by template matching. Nothi
 
 from __future__ import annotations
 
+import difflib
 import re
 import statistics
 from dataclasses import dataclass, field
 
+import cv2
 import numpy as np
 
 import ocr
@@ -25,7 +27,7 @@ NUM = re.compile(r"\d{1,2},\d{3}|\d{2,5}")
 class Offer:
     key: str
     name: str
-    kind: str  # card | comp | lto
+    kind: str  # card (build target) | comp (part) | lto (limited time item) | souv (souvenir) | aug (augment)
     x: float
     y: float
     w: float
@@ -38,6 +40,13 @@ class Offer:
     value: float = 0.0
     share: float = 0.0
     affordable: bool = True
+    owned: bool = False
+    sidxs: list[int] = field(default_factory=list)  # rows of the data tables this offer maps to
+    aug_titles: list[str] = field(default_factory=list)  # readings of the augment's title (own, or attached to an item)
+    aug_stats: list[str] = field(default_factory=list)
+    aug_name: str = ""  # matched augment, readable
+    aug_wpa: float | None = None
+    curse: str = ""  # Eldritch penalty attached to an item
 
 
 @dataclass
@@ -49,9 +58,26 @@ class Shop:
     notes: list[str] = field(default_factory=list)
 
 
+def _numbers(text: str) -> list[int]:
+    return [int(t.replace(",", "")) for t in NUM.findall(text)]
+
+
 def _last_number(text: str) -> int | None:
-    found = NUM.findall(text.replace(" ", "") if re.fullmatch(r"[\d ,]+", text) else text)
-    return int(found[-1].replace(",", "")) if found else None
+    found = _numbers(text)
+    return found[-1] if found else None
+
+
+def _pick(cands: list[tuple[float, int]], tol: float) -> int | None:
+    """Choose a number from several reads of the same spot, given (right edge, value) pairs.
+
+    The current price is the rightmost number (the old one is struck through on its left). Reads that end
+    at about the same place are the same number read more than once, so the commonest reading wins.
+    """
+    if not cands:
+        return None
+    edge = max(e for e, _ in cands)
+    near = [v for e, v in cands if edge - e <= tol]
+    return max(set(near), key=lambda v: (near.count(v), -near.index(v)))
 
 
 def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
@@ -86,13 +112,10 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         m = re.search(r"STAGE\s*(\d)", ln.text, re.I)
         if m:
             shop.stage = int(m.group(1))
-    reroll = next((ln for ln in lines if re.search(r"re-?roll", ln.text, re.I)), None)
+    reroll = next((ln for ln in lines if re.search(r"re-?\s*roll|roll\s*shop|shop\s*free", ln.text, re.I)), None)
     if reroll:
         cands = [ln for ln in lines if ln is not reroll and abs(ln.cy - reroll.cy) < reroll.h and ln.x < reroll.x]
-        nums = [(_last_number(ln.text), ln) for ln in cands]
-        nums = [(n, ln) for n, ln in nums if n is not None]
-        if nums:
-            shop.gold = max(nums, key=lambda t: t[1].x)[0]
+        shop.gold = _read_gold(bgr, reroll, unit, [n for ln in cands if (n := _last_number(ln.text)) is not None])
 
     # Right-hand panel (augments / limited time offers / lives) starts left of its headings
     heads = [ln for ln in lines if re.search(r"AUGMENTS|LIMITED\s*TIME|LIVES", ln.text, re.I)]
@@ -179,24 +202,146 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
             continue
         shop.offers.append(Offer(key, data.item_name(key), kind, x, y, w, w * 64 / 88, seen_by="text"))
 
-    # Prices: the number printed just below the name (below the box for limited time offers)
-    num_lines = [(ln, _last_number(ln.text)) for ln in lines if not re.search(r"[:%+]", ln.text)]
-    num_lines = [(ln, n) for ln, n in num_lines if n is not None and len(re.sub(r"[\d,\s]", "", ln.text)) <= 4]
+    # Souvenirs can be limited time offers too. There are no pictures of them to match, so go by name.
+    for ln in lines:
+        if not (top < ln.cy < bottom) or kind_at(ln.cx, ln.cy) != "lto":
+            continue
+        sidx, conf = data.match_souvenir(ln.text)
+        w = W_LTO * unit
+        x, y = ln.x - w - 0.03 * unit, ln.y - 0.03 * unit
+        if sidx is None or any(abs(o.y - y) < 0.12 * unit for o in shop.offers if o.kind in ("lto", "souv")):
+            continue
+        shop.offers.append(Offer("", data.S[sidx], "souv", x, y, w, w * 64 / 88, seen_by="text", sidxs=[sidx]))
+
+    # Prices: the number printed just below the name (below the box for limited time offers).
+    # Only numbers that are believable for the item count, which throws out misread digits.
+    num_lines = [ln for ln in lines if not re.search(r"[:%]", ln.text) and _numbers(ln.text)]
     for o in shop.offers:
-        o.column = column_of(o.x + o.w / 2) if o.kind != "lto" else len(totals)
+        o.column = column_of(o.x + o.w / 2) if o.kind in ("card", "comp") else len(totals)
+        if o.key:
+            o.sidxs = list(data.items[o.key]["rs"])
+        listed = int(data.items[o.key].get("c") or 0) if o.key else data.cat_cost.get(o.sidxs[0], 0)
+        is_lto = o.kind in ("lto", "souv")
         if o.kind == "card":
             o.price = _last_number(totals[o.column].text.split(":")[-1])
         else:
-            y0, y1 = (o.y + o.h * 0.9, o.y + o.h + 0.2 * unit) if o.kind == "lto" else (o.y + o.h * 0.3, o.y + o.h * 1.1)
-            x0, x1 = (o.x, o.x + 0.9 * unit) if o.kind == "lto" else (o.x + o.w * 0.4, o.x + o.w + 0.5 * unit)
-            cand = [(ln, n) for ln, n in num_lines if y0 < ln.cy < y1 and x0 - 0.02 * unit < ln.x < x1]
-            if cand:
-                o.price = max(cand, key=lambda t: t[0].x + t[0].w)[1]  # rightmost: the old price is struck through on the left
+            y0, y1 = (o.y + o.h * 0.9, o.y + o.h + 0.2 * unit) if is_lto else (o.y + o.h * 0.3, o.y + o.h * 1.1)
+            x0, x1 = (o.x, o.x + 0.9 * unit) if is_lto else (o.x + o.w * 0.4, o.x + o.w + 0.5 * unit)
+            lo, hi = (0.45 * listed, (1.25 if is_lto else 3.2) * listed) if listed else (0, 99999)
+            cand = []
+            for ln in num_lines:
+                if y0 < ln.cy < y1 and x0 - 0.02 * unit < ln.x < x1:
+                    good = [n for n in _numbers(ln.text) if lo <= n <= hi]
+                    if good:
+                        cand.append((ln.x + ln.w, good[-1]))
+            o.price = _pick(cand, 0.05 * unit)
         if o.price is None:
-            o.price = int(data.items[o.key].get("c") or 0)
-            shop.notes.append(f"{o.name}: price not read, using list price {o.price}")
+            o.price = listed
+            if o.kind == "comp" and _is_owned(bgr, o, lines, unit):
+                o.owned = True
+            else:
+                shop.notes.append(f"{o.name}: price not read, using list price {o.price}")
+
+    _read_attached_augments(shop, lines, unit, panel_x)
+    aug_top = next((ln.y + ln.h for ln in lines if re.search(r"AUGMENTS", ln.text, re.I) and ln.cx > panel_x), None)
+    if aug_top is not None:
+        aug_bottom = lto_head.y if lto_head else (lives_head.y if lives_head else bottom)
+        _read_augment_panel(shop, [ln for ln in lines if ln.cx > panel_x and aug_top < ln.cy < aug_bottom], len(totals))
     shop.offers.sort(key=lambda o: (o.column, o.y))
     return shop
+
+
+RARITIES = ("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "ELDRITCH")
+
+
+def _rarity(text: str) -> str:
+    t = re.sub(r"[^A-Z]", "", text.upper())
+    if len(t) < 3:
+        return ""
+    best = max(RARITIES, key=lambda r: difflib.SequenceMatcher(None, t, r).ratio())
+    return best if difflib.SequenceMatcher(None, t, best).ratio() >= 0.7 else ""
+
+
+def _read_gold(bgr: np.ndarray, reroll: ocr.Line, unit: float, seen: list[int]) -> int | None:
+    """Gold sits left of the re-roll button. Read that patch again, enlarged, and take the commonest answer."""
+    H, W = bgr.shape[:2]
+    x0, x1 = int(max(0, reroll.x - 0.8 * unit)), int(max(1, reroll.x - 0.02 * unit))
+    y0, y1 = int(max(0, reroll.y - 0.9 * reroll.h)), int(min(H, reroll.y + 1.9 * reroll.h))
+    votes = list(seen)
+    patch = bgr[y0:y1, x0:x1]
+    if patch.size:
+        for zoom in (2.0, 3.0, 4.0):
+            for ln in ocr.read_lines(patch, zoom):
+                n = _last_number(ln.text)
+                if n is not None and ln.h > 0.5 * reroll.h:
+                    votes.append(n)
+    if not votes:
+        return None
+    return max(set(votes), key=lambda v: (votes.count(v), v))
+
+
+def _is_owned(bgr: np.ndarray, o: Offer, lines: list[ocr.Line], unit: float) -> bool:
+    """An item you already have shows OWNED instead of a price, on a darkened row."""
+    for ln in lines:
+        if o.x + o.w * 0.5 < ln.x < o.x + o.w + 0.5 * unit and o.y < ln.cy < o.y + o.h * 1.1:
+            t = re.sub(r"[^A-Z]", "", ln.text.upper())
+            if t and difflib.SequenceMatcher(None, t, "OWNED").ratio() >= 0.7:
+                return True
+    H, W = bgr.shape[:2]
+    x0, x1 = int(o.x + o.w * 1.05), int(min(W, o.x + o.w + 0.55 * unit))
+    y0, y1 = int(max(0, o.y)), int(min(H, o.y + o.h))
+    if x1 <= x0 or y1 <= y0:
+        return False
+    row = cv2.cvtColor(bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+    return float(np.percentile(row, 95)) < 150  # no bright name text or gold price anywhere on the row
+
+
+def _augment_text(block: list[ocr.Line]) -> tuple[list[str], list[str], str]:
+    """Split the lines of an augment box into (title readings, stat labels, rarity).
+
+    The same line is often read more than once with small differences; every reading of the title is kept
+    so the caller can try each against the data.
+    """
+    titles, stats, rarity = [], [], ""
+    for ln in sorted(block, key=lambda l: l.y):
+        text = ln.text.strip(" |")
+        if ":" in text:
+            stats.append(text.split(":")[0].strip())
+        elif _rarity(text):
+            rarity = rarity or _rarity(text)
+        elif not stats and re.search(r"[A-Za-z]{3}", text) and not _numbers(text):
+            titles.append(text)
+    return titles, stats, rarity
+
+
+def _read_attached_augments(shop: Shop, lines: list[ocr.Line], unit: float, panel_x: float) -> None:
+    comps = [o for o in shop.offers if o.kind == "comp"]
+    for o in comps:
+        below = [c.y for c in comps if c.column == o.column and c.y > o.y + o.h * 0.5]
+        y1 = min(below + [o.y + o.h + 0.62 * unit])
+        block = [ln for ln in lines if o.x - 0.02 * unit < ln.x < min(panel_x, o.x + 0.95 * unit)
+                 and o.y + o.h * 1.02 < ln.cy < y1 - 0.01 * unit]
+        titles, stats, rarity = _augment_text(block)
+        if rarity == "ELDRITCH":
+            raw = [ln.text.strip(" |") for ln in block if ":" in ln.text]
+            o.curse = max(raw, key=raw.count).title() if raw else "Eldritch penalty"
+        elif titles:
+            o.aug_titles, o.aug_stats = titles, stats
+
+
+def _read_augment_panel(shop: Shop, lines: list[ocr.Line], column: int) -> None:
+    block: list[ocr.Line] = []
+    for ln in sorted(lines, key=lambda l: l.y):
+        price = _last_number(ln.text) if re.fullmatch(r"[\d,.\s]+", ln.text.strip()) else None
+        if price is None:
+            block.append(ln)
+            continue
+        titles, stats, _ = _augment_text(block)
+        if titles and not any(o.kind == "aug" and abs(o.y - block[0].y) < ln.h for o in shop.offers):
+            first = min(block, key=lambda l: l.y)
+            shop.offers.append(Offer("", max(titles, key=len).title(), "aug", first.x, first.y, ln.h * 2, ln.h * 2,
+                                     price=price, seen_by="text", column=column, aug_titles=titles, aug_stats=stats))
+        block = []
 
 
 def _cy(self: Offer) -> float:
@@ -211,16 +356,30 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     Value = win-probability added for this hero, minus what the gold is worth if kept.
-    Offers you cannot afford, or that are worth less than keeping the gold, get 0.
+    Offers you cannot afford, or that are worth less than keeping the gold, get 0. Items you already own are
+    left out. Pass `gold` to override the amount read from the screen.
     """
     act = shop.stage or (1 if rnd is None else (1 if rnd <= 4 else 2 if rnd <= 9 else 3))
     gold = shop.gold if gold is None else gold
     hurdle = data.buy_hurdle(act)
     for o in shop.offers:
-        o.wpa, o.source = data.lookup_wpa(hero, diff, act, rnd, o.kind, o.key)
+        if o.kind == "aug" or o.aug_titles:
+            tries = [data.match_scroll(hero, t, o.aug_stats) for t in o.aug_titles]
+            sidx, name, exact = max(tries, key=lambda t: (t[0] is not None, t[2]), default=(None, "", False))
+            if sidx is not None:
+                w, src = data.lookup_wpa(hero, diff, act, rnd, "scroll", [sidx])
+                o.aug_name, o.aug_wpa = data.pretty(name, hero), w
+                if o.kind == "aug":
+                    o.name, o.sidxs, o.wpa, o.source = "Augment: " + o.aug_name, [sidx], w, src + ("" if exact else ", closest match")
+            elif o.kind == "aug":
+                o.wpa, o.source = 0.0, "augment not in the data for this hero"
+        if o.kind != "aug":
+            o.wpa, o.source = data.lookup_wpa(hero, diff, act, rnd, o.kind, o.sidxs)
+            if o.aug_wpa is not None:
+                o.wpa = round(o.wpa + o.aug_wpa, 2)  # the item comes with this augment already on it
         o.value = o.wpa - (o.price or 0) / 100 * hurdle
         o.affordable = gold is None or (o.price or 0) <= gold
-    buyable = [o for o in shop.offers if o.kind != "card"]
+    buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]
     total = sum(max(0.0, o.value) for o in buyable if o.affordable)
     for o in shop.offers:
         o.share = 0.0
@@ -250,6 +409,11 @@ if __name__ == "__main__":
             print(f"  card  col{o.column} {o.name:28s} total {o.price}  WPA {o.wpa:+.2f} ({o.source}) [{o.seen_by}]")
     for o in ranked:
         print(f"  {o.share:5.1f}  {o.kind:4s} col{o.column} {o.name:28s} {o.price:>5}g  WPA {o.wpa:+.2f} value {o.value:+.2f}"
-              f"  {'' if o.affordable else 'CANNOT AFFORD '}({o.source}) [{o.seen_by}]")
+              f"  {'' if o.affordable else 'CANNOT AFFORD '}({o.source}) [{o.seen_by}]"
+              + (f" +aug {o.aug_name} {o.aug_wpa:+.2f}" if o.aug_wpa is not None and o.kind != "aug" else "")
+              + (f" cursed: {o.curse}" if o.curse else ""))
+    for o in s.offers:
+        if o.owned:
+            print(f"  owned: {o.name}")
     for n in s.notes:
         print("  note:", n)

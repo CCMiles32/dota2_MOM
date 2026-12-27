@@ -3,3 +3,4 @@ icons/
 settings.json
 test/demo_result.png
 __pycache__/
+.venv/

@@ -33,6 +33,13 @@ class MomData:
             ((h["key"], h["name"]) for h in self._slices["all"]["heroes"]), key=lambda t: t[1]
         )
         self.diffs: list[tuple[str, str]] = [(d["key"], d["label"]) for d in self.base["df"]]
+        # Souvenirs (relics) can show up as limited time offers: normalized name -> string index
+        self.souvenirs: dict[str, int] = {}
+        self.cat_cost: dict[int, int] = {}
+        for sidx, rec in (self.base["sim"].get("cat") or {}).items():
+            self.cat_cost[int(sidx)] = int(rec[0] or 0)
+            if rec[3] == "R" and not self.S[int(sidx)].startswith("Relic "):
+                self.souvenirs[norm(self.S[int(sidx)])] = int(sidx)
         # Text-matching index: normalized on-screen name -> item key
         self.names: dict[str, str] = {}
         for key, rec in self.items.items():
@@ -60,7 +67,7 @@ class MomData:
             r = difflib.SequenceMatcher(None, t, nm).ratio()
             if r > score:
                 best, score = key, r
-        if score >= cutoff:
+        if score >= (cutoff if len(t) >= 7 else 0.88):  # short names need a near-exact read
             return best, score
         # Long names wrap or get cut off: accept a unique prefix ("ROBE OF THE", "EUL'S SCEPTER OF")
         if len(t) >= 7:
@@ -78,12 +85,14 @@ class MomData:
         rec = (self.params.get("gold_wpa_per_100g_by_act") or {}).get(str(act)) or {}
         return BUY_GOLD_HURDLE_FRAC * max(0.01, float(rec.get("gold_only") or 0.08))
 
-    def lookup_wpa(self, hero: str, diff: str, act: int, rnd: int | None, kind: str, item_key: str) -> tuple[float, str]:
+    def lookup_wpa(self, hero: str, diff: str, act: int, rnd: int | None, kind: str, sidxs: list[int]) -> tuple[float, str]:
         """Port of the dashboard's simLookupWpa: most specific data first, wider fallbacks after."""
+        if kind == "souv":
+            return self._lookup_souvenir(hero, diff, sidxs)
         sl, all_sl = self.slice(diff), self._slices["all"]
         kidx, kkey = KIND_IDX[kind], KIND_KEY[kind]
         best: tuple[float, str] | None = None
-        for sidx in self.items[item_key]["rs"]:
+        for sidx in sidxs:
             got = self._lookup_one(sl, all_sl, hero, act, rnd, kind, kidx, kkey, sidx)
             if got and (best is None or got[2] < best[2]):  # lower rank = more specific
                 best = got
@@ -131,3 +140,116 @@ class MomData:
         if ag.get(str(sidx)) is not None:
             return ag[str(sidx)], "all heroes, all difficulties", 7
         return None
+
+    # ---- souvenirs ---------------------------------------------------------
+    def match_souvenir(self, text: str) -> tuple[int | None, float]:
+        t = norm(text)
+        if len(t) < 5:
+            return None, 0.0
+        if t in self.souvenirs:
+            return self.souvenirs[t], 1.0
+        best, score = None, 0.0
+        for nm, sidx in self.souvenirs.items():
+            r = difflib.SequenceMatcher(None, t, nm).ratio()
+            if r > score:
+                best, score = sidx, r
+        return (best, score) if score >= 0.82 else (None, score)
+
+    def _lookup_souvenir(self, hero: str, diff: str, sidxs: list[int]) -> tuple[float, str]:
+        sl, all_sl = self.slice(diff), self._slices["all"]
+        for sidx in sidxs:
+            k = str(sidx)
+            for src, table in (
+                ("hero souvenir", ((sl.get("hd") or {}).get(hero) or {}).get("ssw") or {}),
+                ("all heroes souvenir", (sl.get("sw_g") or {}).get("souvs") or {}),
+                ("hero souvenir, all difficulties", ((all_sl.get("hd") or {}).get(hero) or {}).get("ssw") or {}),
+                ("all heroes souvenir, all difficulties", (all_sl.get("sw_g") or {}).get("souvs") or {}),
+            ):
+                if table.get(k) is not None:
+                    return table[k], src
+        return 0.0, "no data"
+
+    # ---- augments (scrolls) -----------------------------------------------
+    _WORDS = {"abilitycooldown": ["cooldown"], "abilitymanacost": ["mana", "cost"], "abilitycastrange": ["cast", "range"],
+              "abilityduration": ["duration"], "abilitycastpoint": ["cast", "point"], "dc": [], "relic": [], "hp": ["health"], "limit": ["max"]}
+
+    def _tokens(self, text: str) -> list[str]:
+        out: list[str] = []
+        for w in re.findall(r"[a-z0-9]+", text.lower().replace("'", "")):
+            for t in self._WORDS.get(w, [w]):
+                out.append(t[:-1] if len(t) > 3 and t.endswith("s") else t)
+        return out
+
+    def hero_prefix(self, hero: str) -> str:
+        return hero.replace("npc_dota_hero_", "").replace("_", " ").title()
+
+    def pretty(self, name: str, hero: str) -> str:
+        """'Snapfire Lil Shredder Abilitycooldown Abilitymanacost' -> 'Lil Shredder: Cooldown Mana Cost'."""
+        n = name
+        pre = self.hero_prefix(hero) + " "
+        souv = n.startswith("Relic ")
+        if n.startswith(pre):
+            n = n[len(pre):]
+        n = n.removeprefix("Relic ")
+        n = n.replace("Abilitycooldown", "Cooldown").replace("Abilitymanacost", "Mana Cost").replace("Abilitycastrange", "Cast Range")
+        n = re.sub(r"\bDc\b ?", "", n).strip()
+        return n + (" (souvenir)" if souv else "")
+
+    def scroll_names(self, hero: str) -> dict[int, str]:
+        pool = self.base["pools"].get(hero) or {}
+        idxs = set(pool.get("psc_ab", [])) | set(pool.get("psc_sv", []))
+        rows = ((((self._slices["all"].get("hd") or {}).get(hero) or {}).get("sc") or {}).get("all") or [[], []])[1]
+        idxs |= {r[0] for r in rows}
+        return {i: self.S[i] for i in idxs}
+
+    def match_scroll(self, hero: str, title: str, stats: list[str]) -> tuple[int | None, str, bool]:
+        """Match an augment card (its title and stat labels) to a scroll in the data.
+
+        Returns (string index, scroll name, exact). `exact` is False when only the title matched.
+        """
+        T, St = set(self._tokens(title)), set()
+        for s_ in stats:
+            St |= set(self._tokens(s_))
+        if not T:
+            return None, "", False
+        pre = set(self._tokens(self.hero_prefix(hero)))
+
+        def same(a: str, b: str) -> bool:
+            return a == b or (min(len(a), len(b)) >= 4 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+        best = (-1.0, 0, None, "")
+        for sidx, name in self.scroll_names(hero).items():
+            C = [t for t in self._tokens(name)]
+            body = [t for t in C if t not in pre] if name.startswith(self.hero_prefix(hero)) else C
+            if not all(any(same(t, c) for c in body) for t in T):
+                continue
+            rest = [c for c in body if not any(same(t, c) for t in T)]
+            hit = sum(1 for c in rest if any(same(c, t) for t in St))
+            union = len(rest) + sum(1 for t in St if not any(same(c, t) for c in rest))
+            sc = hit / union if union else 1.0
+            cand = (sc, -len(rest), sidx, name)
+            if cand[:2] > best[:2]:
+                best = cand
+        if best[2] is None:
+            return None, "", False
+        return best[2], best[3], best[0] >= 0.5
+
+    # ---- best build --------------------------------------------------------
+    def best_build(self, hero: str, diff: str, top: int = 6) -> dict[str, list[tuple[str, float]]]:
+        """Highest win-probability items, antiques, augments and souvenirs for a hero."""
+        sl = self.slice(diff)
+        hd = (sl.get("hd") or {}).get(hero) or (self._slices["all"]["hd"].get(hero) or {})
+        cards = ((hd.get("sc") or {}).get("all") or [[]])[0]
+        seen = sorted((r for r in cards if r[1] >= 150), key=lambda r: -r[3]) or sorted(cards, key=lambda r: -r[3])
+        antique_names = {norm(v["n"]) for v in self.items.values() if v.get("ant")}
+        by_sidx = {i: k for k, v in self.items.items() for i in v["rs"]}
+
+        def nm(sidx: int) -> str:
+            return self.item_name(by_sidx[sidx]) if sidx in by_sidx else self.S[sidx]
+
+        items = [(nm(r[0]), r[3]) for r in seen if norm(nm(r[0])) not in antique_names][:top]
+        antiques = [(nm(r[0]), r[3]) for r in seen if norm(nm(r[0])) in antique_names][:3]
+        ag = sorted((r for r in hd.get("ag", []) if r[1] >= 80), key=lambda r: -r[3]) or sorted(hd.get("ag", []), key=lambda r: -r[3])
+        augments = [(self.pretty(self.S[r[0]], hero), r[3]) for r in ag[:top]]
+        souv = sorted(((self.S[int(k)], v) for k, v in (hd.get("ssw") or {}).items()), key=lambda t: -t[1])[:top]
+        return {"Items": items, "Antiques": antiques, "Augments": augments, "Souvenirs": souv}

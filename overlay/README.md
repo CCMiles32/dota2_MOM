@@ -1,40 +1,73 @@
 # Midway of Madness shop suggestion overlay
 
-A small always-on-top window with one button, **Shop suggestion** (or press **F8**).
-It takes a screenshot, reads the shop from the picture, and splits 100 "buy points"
-between the items on offer for your hero. The best buy gets a green box drawn around it
-in the shop, and each worthwhile item gets its points shown beside it.
+A small always-on-top window with one button, **Shop suggestion**. It takes a screenshot,
+reads the shop from the picture, and splits 100 "buy points" between everything on offer
+for your hero. The best buy gets a green box drawn around it in the shop, and each
+worthwhile offer gets its points shown beside it.
 
 It only looks at the screen. It does not read the game's memory or files, and it does
 not send any input to the game.
 
-## Use
+## Windows
 
 1. Set Dota 2 to **Borderless Window** (Settings > Video). An overlay cannot draw over exclusive fullscreen.
 2. Double-click `Shop Overlay.bat`. The first run installs the Python packages and downloads the data.
 3. Pick your hero and difficulty in the overlay. Drag it by its title to move it.
-4. Open the shop in a run and press the button or F8.
+4. Open the shop in a run and press the button or **F8**.
+
+## Linux
+
+1. Install Tesseract and Tk, for example:
+   - Debian/Ubuntu: `sudo apt install tesseract-ocr python3-tk python3-venv`
+   - Arch: `sudo pacman -S tesseract tesseract-data-eng tk`
+   - Fedora: `sudo dnf install tesseract python3-tkinter`
+2. On Wayland, also have one screenshot tool installed: `grim` (Sway, Hyprland), `spectacle` (KDE) or
+   `gnome-screenshot` (GNOME). To use another, put `"screenshot_cmd": "yourtool --flags {file}"` in `settings.json`.
+3. Run `./shop-overlay.sh`. The first run makes a virtual environment and downloads the data.
+4. Set Dota 2 to Borderless Window, open the shop and press the button.
+
+To press the button from a key, bind this command to a key in your desktop's keyboard settings:
+
+    /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger
+
+Linux notes: the numbers drawn over the shop cannot let clicks through, so clicking one removes them
+(they also clear by themselves after 20 seconds). On Wayland the overlay runs through XWayland, the same
+as Dota does by default, which is what lets it stay on top. With fractional display scaling the marks can
+land off target; the list in the overlay is still right.
+
+## What you see
+
+- **The list**: every offer with its points out of 100. Items that come with an augment say which one, and
+  items carrying an Eldritch penalty say so. Things you already own are listed separately and get no points.
+- **Gold**: read from the screen. If it reads wrong or is missing, type your gold in the Gold box; leave it
+  blank to go back to reading it.
+- **Best build**: opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
+  for your hero at the chosen difficulty, so you can see what to build toward.
 
 Run `python setup_data.py` again whenever you want fresher win-rate data.
 
 ## How it works
 
-- **Reading the shop** (`shop.py`): Windows' built-in text recognition reads item names, prices, your gold
-  and the stage (`ocr.py`). Item icons are matched against the 187 item pictures (`icons.py`). The two
-  cross-check each other, so an item is found even when one of them fails.
-- **Scoring** (`shop.py`, `mom_data.py`): each item's value is its win-probability added (WPA) for your
-  hero at this stage, from the project's published dashboard data, minus what its gold is worth if kept.
-  The same lookup order and gold constant as the dashboard's shop simulator are used. The 100 points are
-  split in proportion to that value. Items you cannot afford, or that are worth less than keeping the
-  gold, get 0. If nothing is worth buying it says to save your gold.
+- **Reading the shop** (`shop.py`): text recognition reads names, prices, your gold and the stage (`ocr.py`:
+  the engine built into Windows, or Tesseract on Linux). Item icons are matched against the 187 item pictures
+  (`icons.py`). The two cross-check each other, so an item is found even when one of them fails.
+- **Augments and souvenirs**: the augment panel, and the augment attached to an item, are matched to the
+  data by their title and stat names. Souvenirs offered as limited time offers are matched by name.
+- **Scoring** (`shop.py`, `mom_data.py`): each offer's value is its win-probability added (WPA) for your hero
+  at this stage, from the project's published dashboard data, minus what its gold is worth if kept. An item
+  that comes with an augment gets the augment's value added. The same lookup order and gold constant as the
+  dashboard's shop simulator are used. The 100 points are split in proportion to that value. Offers you
+  cannot afford, or that are worth less than keeping the gold, get 0. If nothing is worth buying it says to
+  save your gold.
 
 ## Limits
 
-- Augments, the lives offer and rerolls are not scored, only items.
-- The augment attached to an item (for example an Eldritch penalty) is not taken into account.
-- The three build targets at the top are read but get no points: you buy their parts, not the target.
+- The lives offer and rerolls are not scored.
+- Eldritch penalties are shown but do not lower an item's score.
+- The build targets at the top are read but get no points: you buy their parts, not the target.
+- When a price cannot be read, the item's normal price is used.
 
 ## Test without the game
 
-    python shop.py test/shop_example.png npc_dota_hero_shredder
-    python app.py test/shop_example.png --demo
+    python test/check_example.py
+    python app.py test/shop_example2.png --demo

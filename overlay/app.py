@@ -12,10 +12,14 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
+import shutil
+import socket
+import subprocess
 import sys
+import tempfile
 import threading
 import tkinter as tk
-from ctypes import wintypes
 from pathlib import Path
 from tkinter import ttk
 
@@ -33,7 +37,9 @@ HOTKEY_VK, HOTKEY_NAME = 0x77, "F8"
 BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
 MARK_SECONDS = 20
 
-user32 = ctypes.windll.user32
+WINDOWS = sys.platform == "win32"
+TRIGGER_PORT = 47633  # `python app.py --trigger` pokes a running overlay here (bind it to a key on Linux)
+user32 = ctypes.windll.user32 if WINDOWS else None
 GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x80000, 0x20, 0x8000000, 0x80
 
 
@@ -42,6 +48,8 @@ def _hwnd(win: tk.Misc) -> int:
 
 
 def _add_exstyle(win: tk.Misc, bits: int) -> None:
+    if not WINDOWS:
+        return
     h = _hwnd(win)
     user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) | bits)
 
@@ -54,6 +62,7 @@ class Overlay:
         self.cfg = json.loads(SETTINGS.read_text(encoding="utf-8")) if SETTINGS.exists() else {}
         self.marks: list[tk.Toplevel] = []
         self.busy = False
+        self.typed_gold: int | None = None
         self.clear_job: str | None = None
 
         self.root = root = tk.Tk()
@@ -93,9 +102,17 @@ class Overlay:
         diff_box = ttk.Combobox(row, textvariable=self.diff_var, values=self.diff_labels, state="readonly", width=9)
         diff_box.pack(side="left", padx=(6, 0))
         for b in (hero_box, diff_box):
-            b.bind("<<ComboboxSelected>>", lambda e: self._save())
+            b.bind("<<ComboboxSelected>>", lambda e: (self._save(), self._fill_build()))
 
-        self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})", command=self.suggest, bg=GOLD,
+        row2 = tk.Frame(root, bg=BG)
+        row2.pack(fill="x", padx=8, pady=2)
+        tk.Label(row2, text="Gold", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        self.gold_var = tk.StringVar()
+        tk.Entry(row2, textvariable=self.gold_var, width=7, bg="#22252e", fg=FG, insertbackground=FG, bd=0,
+                 font=("Consolas", 10)).pack(side="left", padx=(4, 6), ipady=2)
+        tk.Label(row2, text="blank = read from screen", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+
+        self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})" if WINDOWS else "Shop suggestion", command=self.suggest, bg=GOLD,
                                 fg="#1b1500", activebackground="#ffd873", bd=0, font=("Segoe UI", 11, "bold"),
                                 padx=10, pady=6, cursor="hand2")
         self.button.pack(fill="x", padx=8, pady=6)
@@ -104,12 +121,21 @@ class Overlay:
                                font=("Segoe UI", 8), wraplength=250, justify="left", anchor="w")
         self.status.pack(fill="x", padx=8)
         self.result = tk.Frame(root, bg=BG)
-        self.result.pack(fill="x", padx=8, pady=(2, 8))
+        self.result.pack(fill="x", padx=8, pady=(2, 4))
+
+        self.build_open = False
+        self.build_btn = tk.Button(root, text="Best build ▸", command=self._toggle_build, bg="#22252e", fg=FG, bd=0,
+                                   activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
+        self.build_btn.pack(fill="x", padx=8, pady=(0, 8))
+        self.build = tk.Frame(root, bg=BG)
 
         root.update_idletasks()
         _add_exstyle(root, WS_EX_TOOLWINDOW)
-        threading.Thread(target=self._hotkey_loop, daemon=True).start()
+        threading.Thread(target=self._trigger_loop, daemon=True).start()
+        if WINDOWS:
+            threading.Thread(target=self._hotkey_loop, daemon=True).start()
         if demo:
+            root.after(300, self._toggle_build)
             root.after(1200, self.suggest)
 
     # ---- window plumbing -------------------------------------------------
@@ -123,7 +149,23 @@ class Overlay:
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get())
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
+    def _trigger_loop(self):
+        """Listen for `python app.py --trigger`, so any key-binding tool can press the button."""
+        try:
+            srv = socket.socket()
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", TRIGGER_PORT))
+            srv.listen(2)
+        except OSError:
+            return
+        while True:
+            conn, _ = srv.accept()
+            conn.close()
+            self.root.after(0, self.suggest)
+
     def _hotkey_loop(self):
+        from ctypes import wintypes
+
         if not user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK):  # MOD_NOREPEAT
             return
         msg = wintypes.MSG()
@@ -150,12 +192,7 @@ class Overlay:
             if self.image:
                 frame, origin = cv2.imread(self.image), (0, 0)
             else:
-                with mss.MSS() as sct:
-                    px, py = self.root.winfo_pointerxy()
-                    mon = next((m for m in sct.monitors[1:] if m["left"] <= px < m["left"] + m["width"]
-                                and m["top"] <= py < m["top"] + m["height"]), sct.monitors[1])
-                    frame = np.ascontiguousarray(np.array(sct.grab(mon))[:, :, :3])
-                    origin = (mon["left"], mon["top"])
+                frame, origin = grab_screen(self.root.winfo_pointerxy(), self.cfg.get("screenshot_cmd"))
         except Exception as exc:  # noqa: BLE001
             frame, origin = None, (0, 0)
             self.status.config(text=f"Screenshot failed: {exc}", fg=RED)
@@ -170,7 +207,9 @@ class Overlay:
             shop = read_shop(frame, self.data, self.lib)
             hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
-            ranked = score(shop, self.data, hero, diff) if shop.offers else []
+            typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
+            self.typed_gold = int(typed) if typed else None
+            ranked = score(shop, self.data, hero, diff, gold=self.typed_gold) if shop.offers else []
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -190,9 +229,14 @@ class Overlay:
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
-        gold = "?" if shop.gold is None else f"{shop.gold:,}"
-        self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} gold · {len(ranked)} items",
-                           fg=MUTED)
+        if self.typed_gold is not None:
+            gold = f"{self.typed_gold:,} gold (typed)"
+        elif shop.gold is not None:
+            gold = f"{shop.gold:,} gold"
+        else:
+            gold = "gold not read: type it in"
+        self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} · {len(ranked)} offers",
+                           fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
         top = ranked[0]
         if top.share <= 0:
             tk.Label(self.result, text="SAVE YOUR GOLD", bg=BG, fg=RED, font=("Segoe UI", 13, "bold")).pack(anchor="w")
@@ -209,8 +253,47 @@ class Overlay:
             bar.create_rectangle(0, 0, 50 * o.share / 100, 8, fill=col, width=0)
             bar.pack(side="left", padx=4)
             tag = "" if o.affordable else "  (can't afford)"
-            tk.Label(line, text=f"{o.name}  {o.price:,}g{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w").pack(side="left")
+            if o.kind != "aug" and o.aug_name:
+                tag += f"\n   with {o.aug_name}"
+            if o.curse:
+                tag += f"\n   cursed: {o.curse}"
+            tk.Label(line, text=f"{o.name}  {o.price:,}g{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w",
+                     justify="left", wraplength=230).pack(side="left")
+        owned = [o.name for o in shop.offers if o.owned]
+        if owned:
+            tk.Label(self.result, text="Already owned: " + ", ".join(owned), bg=BG, fg=MUTED, font=("Segoe UI", 8),
+                     wraplength=290, justify="left").pack(anchor="w", pady=(3, 0))
         self._mark(ranked, top, origin)
+
+    # ---- best build -------------------------------------------------------
+    def _toggle_build(self):
+        self.build_open = not self.build_open
+        self.build_btn.config(text="Best build ▾" if self.build_open else "Best build ▸")
+        if self.build_open:
+            self._fill_build()
+            self.build.pack(fill="x", padx=8, pady=(0, 8))
+        else:
+            self.build.pack_forget()
+
+    def _fill_build(self):
+        if not self.build_open:
+            return
+        for w in self.build.winfo_children():
+            w.destroy()
+        hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
+        diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
+        tk.Label(self.build, text=f"Highest win-rate gain for {self.hero_var.get()} ({self.diff_var.get()})", bg=BG,
+                 fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
+        for section, rows in self.data.best_build(hero, diff).items():
+            if not rows:
+                continue
+            tk.Label(self.build, text=section.upper(), bg=BG, fg=GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+            for name, wpa in rows:
+                line = tk.Frame(self.build, bg=BG)
+                line.pack(fill="x")
+                tk.Label(line, text=f"{wpa:+.1f}", bg=BG, fg=GREEN if wpa > 0 else RED, width=5, anchor="e",
+                         font=("Consolas", 9)).pack(side="left")
+                tk.Label(line, text=name, bg=BG, fg=FG, font=("Segoe UI", 9), anchor="w").pack(side="left", padx=4)
 
     # ---- marks drawn over the shop --------------------------------------
     def _mark(self, ranked: list[Offer], top: Offer, origin):
@@ -228,6 +311,8 @@ class Overlay:
             m.update_idletasks()
             m.geometry(f"+{int(ox + o.x - m.winfo_width() * 0.5)}+{int(oy + o.y - m.winfo_height() * 0.5)}")
             _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)  # clicks pass through
+            if not WINDOWS:
+                m.bind("<Button-1>", lambda e: self.clear_marks())  # no click-through on Linux: a click removes them
             self.marks.append(m)
         if top.share > 0:
             t = 3
@@ -253,18 +338,55 @@ class Overlay:
         self.marks.clear()
 
     def _demo_snapshot(self):
+        self.root.update()
         with mss.MSS() as sct:
             shot = np.array(sct.grab(sct.monitors[1]))[:, :, :3]
         cv2.imwrite(str(HERE / "test" / "demo_result.png"), shot)
         self.root.destroy()
 
 
+def grab_screen(pointer: tuple[int, int], custom_cmd: str | None = None):
+    """Screenshot as a BGR array plus the screen position of its top-left corner."""
+    if not WINDOWS and (custom_cmd or os.environ.get("WAYLAND_DISPLAY")):
+        # Wayland does not let one app read another's pixels directly, so ask the desktop's own screenshot tool.
+        fd, path = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        tools = [custom_cmd.split()] if custom_cmd else []
+        tools += [["grim", "{file}"], ["spectacle", "-b", "-n", "-f", "-o", "{file}"], ["gnome-screenshot", "-f", "{file}"]]
+        try:
+            for cmd in tools:
+                if not shutil.which(cmd[0]):
+                    continue
+                os.remove(path) if os.path.exists(path) else None
+                subprocess.run([a.replace("{file}", path) for a in cmd], timeout=15, capture_output=True)
+                img = cv2.imread(path) if os.path.exists(path) and os.path.getsize(path) > 0 else None
+                if img is not None:
+                    return img, (0, 0)
+        finally:
+            os.remove(path) if os.path.exists(path) else None
+        raise RuntimeError("no screenshot tool worked. Install grim (Sway/Hyprland), spectacle (KDE) or "
+                           "gnome-screenshot (GNOME), or set screenshot_cmd in settings.json")
+    with mss.MSS() as sct:
+        px, py = pointer
+        mon = next((m for m in sct.monitors[1:] if m["left"] <= px < m["left"] + m["width"]
+                    and m["top"] <= py < m["top"] + m["height"]), sct.monitors[1])
+        return np.ascontiguousarray(np.array(sct.grab(mon))[:, :, :3]), (mon["left"], mon["top"])
+
+
 def main():
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # so screenshot pixels and window positions agree
-    except Exception:  # noqa: BLE001
-        pass
     args = sys.argv[1:]
+    if "--trigger" in args:
+        try:
+            socket.create_connection(("127.0.0.1", TRIGGER_PORT), timeout=2).close()
+        except OSError:
+            print("The overlay is not running.")
+            return 1
+        return 0
+    if WINDOWS:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)  # so screenshot pixels and window positions agree
+        except Exception:  # noqa: BLE001
+            pass
     demo = "--demo" in args
     image = next((a for a in args if not a.startswith("--")), None)
     app = Overlay(image=image, demo=demo)
@@ -286,7 +408,8 @@ def main():
         app.image = None
         app.root.after(300, app.root.lift)
     app.root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
