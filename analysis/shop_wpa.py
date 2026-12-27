@@ -372,7 +372,7 @@ def main() -> None:
             comp_cred AS (
                 SELECT
                     r.match_id, r.round_number, r.slot, r.item_id,
-                    sum(least(len(list_filter(r.prev_inv_items, x -> x = ic.comp_name)), ic.req_qty) * ic.comp_cost)::DOUBLE AS credit
+                    sum(least(len(list_filter(r.prev_inv_items, lambda x: x = ic.comp_name)), ic.req_qty) * ic.comp_cost)::DOUBLE AS credit
                 FROM (
                     SELECT DISTINCT match_id, round_number, slot, item_id, prev_inv_items
                     FROM raw_s

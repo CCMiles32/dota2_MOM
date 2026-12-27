@@ -43,3 +43,6 @@ venv/
 .idea/
 *.swp
 *.swo
+
+# GitHub Pages build output
+public/

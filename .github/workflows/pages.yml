@@ -1,0 +1,94 @@
+name: Dashboard (GitHub Pages)
+
+# Builds the dashboard and publishes it with GitHub Pages.
+#
+# The dashboard is built from parsed replays, which are not stored in git. This
+# workflow collects replays, parses them and builds public/index.html. The
+# parsed dataset is kept in the Actions cache, so every run adds to it, and the
+# daily schedule keeps it growing.
+#
+# One-time setup: Settings > Pages > Source = "GitHub Actions".
+# Optional: repository variable MOM_TARGET (max new replays per run, default 300)
+#           repository secret OPENDOTA_API_KEY (raises OpenDota rate limits)
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Collect replays & build dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Caches are immutable, so save under a new key each run and restore the newest one.
+      - name: Restore parsed dataset
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            output
+            data/icons_cache
+          key: mom-dataset-${{ github.run_id }}
+          restore-keys: mom-dataset-
+
+      - name: Build dashboard
+        env:
+          MOM_TARGET: ${{ vars.MOM_TARGET || '300' }}
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+        run: bash ci/build_pages.sh
+
+      - name: Save parsed dataset
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            output
+            data/icons_cache
+          key: mom-dataset-${{ github.run_id }}
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
