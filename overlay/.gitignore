@@ -1,0 +1,5 @@
+data/
+icons/
+settings.json
+test/demo_result.png
+__pycache__/

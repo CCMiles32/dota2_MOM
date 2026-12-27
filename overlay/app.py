@@ -1,0 +1,292 @@
+"""Midway of Madness shop suggestion overlay.
+
+A small always-on-top window with one button. Pressing it (or F8) takes a screenshot,
+reads the shop from the picture, and shows how to split 100 "buy points" between the
+items on offer for your hero. It never reads from or writes to the game: it only looks
+at the screen, like you do. Dota must run in borderless-window mode for it to show on top.
+
+    python app.py
+"""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import sys
+import threading
+import tkinter as tk
+from ctypes import wintypes
+from pathlib import Path
+from tkinter import ttk
+
+import cv2
+import mss
+import numpy as np
+
+from icons import IconLib
+from mom_data import MomData
+from shop import Offer, Shop, read_shop, score
+
+HERE = Path(__file__).resolve().parent
+SETTINGS = HERE / "settings.json"
+HOTKEY_VK, HOTKEY_NAME = 0x77, "F8"
+BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
+MARK_SECONDS = 20
+
+user32 = ctypes.windll.user32
+GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW = -20, 0x80000, 0x20, 0x8000000, 0x80
+
+
+def _hwnd(win: tk.Misc) -> int:
+    return user32.GetParent(win.winfo_id()) or win.winfo_id()
+
+
+def _add_exstyle(win: tk.Misc, bits: int) -> None:
+    h = _hwnd(win)
+    user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) | bits)
+
+
+class Overlay:
+    def __init__(self, image: str | None = None, demo: bool = False):
+        self.image, self.demo = image, demo
+        self.data = MomData()
+        self.lib = IconLib()
+        self.cfg = json.loads(SETTINGS.read_text(encoding="utf-8")) if SETTINGS.exists() else {}
+        self.marks: list[tk.Toplevel] = []
+        self.busy = False
+        self.clear_job: str | None = None
+
+        self.root = root = tk.Tk()
+        root.title("MoM Shop Suggestion")
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.attributes("-alpha", 0.94)
+        root.configure(bg=BG, highlightbackground=GOLD, highlightthickness=1)
+        root.geometry(f"+{self.cfg.get('x', 8)}+{self.cfg.get('y', 8)}")
+
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("TCombobox", fieldbackground="#22252e", background="#22252e", foreground=FG, arrowcolor=FG)
+        style.map("TCombobox", fieldbackground=[("readonly", "#22252e")], foreground=[("readonly", FG)])
+        root.option_add("*TCombobox*Listbox.background", "#22252e")
+        root.option_add("*TCombobox*Listbox.foreground", FG)
+
+        bar = tk.Frame(root, bg=BG)
+        bar.pack(fill="x", padx=8, pady=(6, 2))
+        title = tk.Label(bar, text="MIDWAY SHOP", bg=BG, fg=GOLD, font=("Segoe UI", 9, "bold"))
+        title.pack(side="left")
+        tk.Button(bar, text="✕", command=self.quit, bg=BG, fg=MUTED, bd=0, activebackground=BG,
+                  activeforeground=RED, font=("Segoe UI", 9)).pack(side="right")
+        for w in (bar, title):
+            w.bind("<Button-1>", self._drag_start)
+            w.bind("<B1-Motion>", self._drag_move)
+            w.bind("<ButtonRelease-1>", lambda e: self._save())
+
+        row = tk.Frame(root, bg=BG)
+        row.pack(fill="x", padx=8, pady=2)
+        self.hero_names = [n for _, n in self.data.heroes]
+        self.hero_var = tk.StringVar(value=self.cfg.get("hero", self.hero_names[0]))
+        self.diff_labels = [lab for _, lab in self.data.diffs]
+        self.diff_var = tk.StringVar(value=self.cfg.get("diff", self.diff_labels[0]))
+        hero_box = ttk.Combobox(row, textvariable=self.hero_var, values=self.hero_names, state="readonly", width=17)
+        hero_box.pack(side="left")
+        diff_box = ttk.Combobox(row, textvariable=self.diff_var, values=self.diff_labels, state="readonly", width=9)
+        diff_box.pack(side="left", padx=(6, 0))
+        for b in (hero_box, diff_box):
+            b.bind("<<ComboboxSelected>>", lambda e: self._save())
+
+        self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})", command=self.suggest, bg=GOLD,
+                                fg="#1b1500", activebackground="#ffd873", bd=0, font=("Segoe UI", 11, "bold"),
+                                padx=10, pady=6, cursor="hand2")
+        self.button.pack(fill="x", padx=8, pady=6)
+
+        self.status = tk.Label(root, text="Open the shop, then press the button.", bg=BG, fg=MUTED,
+                               font=("Segoe UI", 8), wraplength=250, justify="left", anchor="w")
+        self.status.pack(fill="x", padx=8)
+        self.result = tk.Frame(root, bg=BG)
+        self.result.pack(fill="x", padx=8, pady=(2, 8))
+
+        root.update_idletasks()
+        _add_exstyle(root, WS_EX_TOOLWINDOW)
+        threading.Thread(target=self._hotkey_loop, daemon=True).start()
+        if demo:
+            root.after(1200, self.suggest)
+
+    # ---- window plumbing -------------------------------------------------
+    def _drag_start(self, e):
+        self._dx, self._dy = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+
+    def _drag_move(self, e):
+        self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
+
+    def _save(self):
+        self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get())
+        SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
+
+    def _hotkey_loop(self):
+        if not user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK):  # MOD_NOREPEAT
+            return
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+            if msg.message == 0x0312:  # WM_HOTKEY
+                self.root.after(0, self.suggest)
+
+    def quit(self):
+        self._save()
+        self.root.destroy()
+
+    # ---- the button ------------------------------------------------------
+    def suggest(self):
+        if self.busy:
+            return
+        self.busy = True
+        self.clear_marks()
+        self.status.config(text="Reading the shop…", fg=MUTED)
+        self.root.withdraw()  # keep the overlay itself out of the screenshot
+        self.root.after(120, self._capture)
+
+    def _capture(self):
+        try:
+            if self.image:
+                frame, origin = cv2.imread(self.image), (0, 0)
+            else:
+                with mss.MSS() as sct:
+                    px, py = self.root.winfo_pointerxy()
+                    mon = next((m for m in sct.monitors[1:] if m["left"] <= px < m["left"] + m["width"]
+                                and m["top"] <= py < m["top"] + m["height"]), sct.monitors[1])
+                    frame = np.ascontiguousarray(np.array(sct.grab(mon))[:, :, :3])
+                    origin = (mon["left"], mon["top"])
+        except Exception as exc:  # noqa: BLE001
+            frame, origin = None, (0, 0)
+            self.status.config(text=f"Screenshot failed: {exc}", fg=RED)
+        self.root.deiconify()
+        if frame is None:
+            self.busy = False
+            return
+        threading.Thread(target=self._work, args=(frame, origin), daemon=True).start()
+
+    def _work(self, frame, origin):
+        try:
+            shop = read_shop(frame, self.data, self.lib)
+            hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
+            diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
+            ranked = score(shop, self.data, hero, diff) if shop.offers else []
+            self.root.after(0, self._show, shop, ranked, origin)
+        except Exception as exc:  # noqa: BLE001
+            msg = f"Could not read the shop: {exc}"
+            if self.demo:
+                import traceback
+                traceback.print_exc()
+            self.root.after(0, lambda: self.status.config(text=msg, fg=RED))
+        finally:
+            self.busy = False
+
+    def _show(self, shop: Shop, ranked: list[Offer], origin):
+        for w in self.result.winfo_children():
+            w.destroy()
+        if self.demo:
+            print(f"demo: {len(ranked)} items, gold={shop.gold}, stage={shop.stage}, notes={shop.notes}", flush=True)
+            self.root.after(900, self._demo_snapshot)
+        if not ranked:
+            self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
+            return
+        gold = "?" if shop.gold is None else f"{shop.gold:,}"
+        self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} gold · {len(ranked)} items",
+                           fg=MUTED)
+        top = ranked[0]
+        if top.share <= 0:
+            tk.Label(self.result, text="SAVE YOUR GOLD", bg=BG, fg=RED, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+            tk.Label(self.result, text="Nothing here beats keeping the gold.", bg=BG, fg=MUTED,
+                     font=("Segoe UI", 8)).pack(anchor="w")
+        else:
+            tk.Label(self.result, text=f"BUY  {top.name}", bg=BG, fg=GREEN, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        for o in ranked:
+            line = tk.Frame(self.result, bg=BG)
+            line.pack(fill="x", pady=1)
+            col = GREEN if o is top and o.share > 0 else (FG if o.share > 0 else MUTED)
+            tk.Label(line, text=f"{o.share:3.0f}", bg=BG, fg=col, width=4, anchor="e", font=("Consolas", 10, "bold")).pack(side="left")
+            bar = tk.Canvas(line, width=50, height=8, bg="#22252e", highlightthickness=0)
+            bar.create_rectangle(0, 0, 50 * o.share / 100, 8, fill=col, width=0)
+            bar.pack(side="left", padx=4)
+            tag = "" if o.affordable else "  (can't afford)"
+            tk.Label(line, text=f"{o.name}  {o.price:,}g{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w").pack(side="left")
+        self._mark(ranked, top, origin)
+
+    # ---- marks drawn over the shop --------------------------------------
+    def _mark(self, ranked: list[Offer], top: Offer, origin):
+        ox, oy = origin
+        for o in ranked:
+            if o.share <= 0 and o is not top:
+                continue
+            best = o is top and o.share > 0
+            m = tk.Toplevel(self.root)
+            m.overrideredirect(True)
+            m.attributes("-topmost", True)
+            m.attributes("-alpha", 0.92)
+            tk.Label(m, text=f"{o.share:.0f}", bg=GREEN if best else "#2b2f3a", fg="#06200f" if best else FG,
+                     font=("Segoe UI", 13 if best else 10, "bold"), padx=6, pady=1).pack()
+            m.update_idletasks()
+            m.geometry(f"+{int(ox + o.x - m.winfo_width() * 0.5)}+{int(oy + o.y - m.winfo_height() * 0.5)}")
+            _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)  # clicks pass through
+            self.marks.append(m)
+        if top.share > 0:
+            t = 3
+            for x, y, w, h in ((top.x - t, top.y - t, top.w + 2 * t, t), (top.x - t, top.y + top.h, top.w + 2 * t, t),
+                               (top.x - t, top.y, t, top.h), (top.x + top.w, top.y, t, top.h)):
+                m = tk.Toplevel(self.root, bg=GREEN)
+                m.overrideredirect(True)
+                m.attributes("-topmost", True)
+                m.geometry(f"{max(1, int(w))}x{max(1, int(h))}+{int(ox + x)}+{int(oy + y)}")
+                m.update_idletasks()
+                _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+                self.marks.append(m)
+        self.root.lift()
+        if not self.demo:
+            self.clear_job = self.root.after(MARK_SECONDS * 1000, self.clear_marks)
+
+    def clear_marks(self):
+        if self.clear_job:
+            self.root.after_cancel(self.clear_job)
+            self.clear_job = None
+        for m in self.marks:
+            m.destroy()
+        self.marks.clear()
+
+    def _demo_snapshot(self):
+        with mss.MSS() as sct:
+            shot = np.array(sct.grab(sct.monitors[1]))[:, :, :3]
+        cv2.imwrite(str(HERE / "test" / "demo_result.png"), shot)
+        self.root.destroy()
+
+
+def main():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # so screenshot pixels and window positions agree
+    except Exception:  # noqa: BLE001
+        pass
+    args = sys.argv[1:]
+    demo = "--demo" in args
+    image = next((a for a in args if not a.startswith("--")), None)
+    app = Overlay(image=image, demo=demo)
+    if demo and image:
+        # Stand-in for the game: show the picture full screen, then read it back from the screen.
+        bg = tk.Toplevel(app.root)
+        bg.overrideredirect(True)
+        pic = cv2.imread(image)
+        sw, sh = app.root.winfo_screenwidth(), app.root.winfo_screenheight()
+        f = min(sw / pic.shape[1], sh / pic.shape[0])
+        pic = cv2.resize(pic, None, fx=f, fy=f, interpolation=cv2.INTER_AREA if f < 1 else cv2.INTER_CUBIC)
+        ok, buf = cv2.imencode(".png", pic)
+        photo = tk.PhotoImage(data=buf.tobytes())
+        bg.geometry(f"{sw}x{sh}+0+0")
+        bg.configure(bg="black")
+        tk.Label(bg, image=photo, bd=0, bg="black").place(x=0, y=0)
+        bg.photo = photo
+        bg.attributes("-topmost", True)
+        app.image = None
+        app.root.after(300, app.root.lift)
+    app.root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,133 @@
+"""Load the published Midway of Madness dashboard data and look up item win-probability-added (WPA)."""
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+KIND_IDX = {"card": 0, "scroll": 1, "lto": 2, "comp": 3}
+KIND_KEY = {"card": "cards", "scroll": "scrolls", "lto": "ltos", "comp": "comps"}
+BUY_GOLD_HURDLE_FRAC = 0.35  # same constant as the dashboard's shop simulator
+
+
+def norm(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", s.upper())
+
+
+def round_to_act(r: int) -> int:
+    return 1 if r <= 4 else (2 if r <= 9 else 3)
+
+
+class MomData:
+    def __init__(self, data_dir: Path = DATA_DIR):
+        self.dir = data_dir
+        self.base = json.loads((data_dir / "base.json").read_text(encoding="utf-8"))
+        self.S: list[str] = self.base["S"]
+        self.items: dict[str, dict] = self.base["IC"]["items"]
+        self.params: dict = self.base["sim"]["params"]
+        self._slices: dict[str, dict] = dict(self.base["slices"])
+        self.heroes: list[tuple[str, str]] = sorted(
+            ((h["key"], h["name"]) for h in self._slices["all"]["heroes"]), key=lambda t: t[1]
+        )
+        self.diffs: list[tuple[str, str]] = [(d["key"], d["label"]) for d in self.base["df"]]
+        # Text-matching index: normalized on-screen name -> item key
+        self.names: dict[str, str] = {}
+        for key, rec in self.items.items():
+            for nm in (rec["n"], re.sub(r"\s*\(.*?\)\s*$", "", rec["n"])):
+                self.names.setdefault(norm(nm), key)
+
+    def slice(self, key: str) -> dict:
+        if key not in self._slices:
+            f = self.dir / "slices" / (key.replace("+", "_plus") + ".json")
+            self._slices[key] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else self._slices["all"]
+        return self._slices[key]
+
+    def item_name(self, key: str) -> str:
+        return re.sub(r"\s*\(Lvl 1\)\s*$", "", self.items[key]["n"])
+
+    def match_name(self, text: str, cutoff: float = 0.74) -> tuple[str | None, float]:
+        """Fuzzy-match OCR text to an item. Returns (item key, confidence 0..1)."""
+        t = norm(text)
+        if len(t) < 4:
+            return None, 0.0
+        if t in self.names:
+            return self.names[t], 1.0
+        best, score = None, 0.0
+        for nm, key in self.names.items():
+            r = difflib.SequenceMatcher(None, t, nm).ratio()
+            if r > score:
+                best, score = key, r
+        if score >= cutoff:
+            return best, score
+        # Long names wrap or get cut off: accept a unique prefix ("ROBE OF THE", "EUL'S SCEPTER OF")
+        if len(t) >= 7:
+            pref = {k for nm, k in self.names.items() if nm.startswith(t)}
+            if len(pref) == 1:
+                return pref.pop(), 0.8
+            head = t[2:]  # tolerate a misread first letter or two
+            pref = {k for nm, k in self.names.items() if len(head) >= 7 and nm[2:].startswith(head)}
+            if len(pref) == 1:
+                return pref.pop(), 0.75
+        return None, score
+
+    def buy_hurdle(self, act: int) -> float:
+        """WPA (percentage points) that 100 gold is worth if kept, used as the cost of spending it."""
+        rec = (self.params.get("gold_wpa_per_100g_by_act") or {}).get(str(act)) or {}
+        return BUY_GOLD_HURDLE_FRAC * max(0.01, float(rec.get("gold_only") or 0.08))
+
+    def lookup_wpa(self, hero: str, diff: str, act: int, rnd: int | None, kind: str, item_key: str) -> tuple[float, str]:
+        """Port of the dashboard's simLookupWpa: most specific data first, wider fallbacks after."""
+        sl, all_sl = self.slice(diff), self._slices["all"]
+        kidx, kkey = KIND_IDX[kind], KIND_KEY[kind]
+        best: tuple[float, str] | None = None
+        for sidx in self.items[item_key]["rs"]:
+            got = self._lookup_one(sl, all_sl, hero, act, rnd, kind, kidx, kkey, sidx)
+            if got and (best is None or got[2] < best[2]):  # lower rank = more specific
+                best = got
+        return (best[0], best[1]) if best else (0.0, "no data")
+
+    @staticmethod
+    def _scope(slice_obj: dict, hero: str, scope: str, kidx: int, sidx: int) -> float | None:
+        rows = (((slice_obj.get("hd") or {}).get(hero) or {}).get("sc") or {}).get(scope)
+        if not rows:
+            return None
+        for r in rows[kidx]:
+            if r[0] == sidx:
+                return r[3]
+        return None
+
+    def _lookup_one(self, sl, all_sl, hero, act, rnd, kind, kidx, kkey, sidx):
+        hd = (sl.get("hd") or {}).get(hero) or {}
+        sw = (hd.get("sw") or {}).get(str(sidx)) if kind in ("card", "lto") else None
+        v_rnd = self._scope(sl, hero, f"r{rnd}", kidx, sidx) if rnd else None
+        v_act = sw[act] if sw and sw[act] is not None else self._scope(sl, hero, f"act{act}", kidx, sidx)
+        if v_act is not None and v_rnd is not None:
+            return round(0.6 * v_act + 0.4 * v_rnd, 2), f"hero, act {act} + round {rnd}", 0
+        if v_act is not None:
+            return v_act, f"hero, act {act}", 1
+        if v_rnd is not None:
+            return v_rnd, f"hero, round {rnd}", 1
+        if sw and sw[0] is not None:
+            return sw[0], "hero, all rounds", 2
+        v_all = self._scope(sl, hero, "all", kidx, sidx)
+        if v_all is not None:
+            return v_all, "hero, all rounds", 2
+        g = (sl.get("sw_g") or {}).get(kkey) or {}
+        if g.get(str(sidx)) is not None:
+            return g[str(sidx)], "all heroes", 3
+        if kind == "lto" and ((sl.get("sw_g") or {}).get("cards") or {}).get(str(sidx)) is not None:
+            return sl["sw_g"]["cards"][str(sidx)], "all heroes (as card)", 4
+        ahd = (all_sl.get("hd") or {}).get(hero) or {}
+        asw = (ahd.get("sw") or {}).get(str(sidx)) if kind in ("card", "lto") else None
+        if asw:
+            if asw[act] is not None:
+                return asw[act], f"hero, act {act}, all difficulties", 5
+            if asw[0] is not None:
+                return asw[0], "hero, all difficulties", 6
+        ag = (all_sl.get("sw_g") or {}).get(kkey) or {}
+        if ag.get(str(sidx)) is not None:
+            return ag[str(sidx)], "all heroes, all difficulties", 7
+        return None
