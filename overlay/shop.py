@@ -47,6 +47,9 @@ class Offer:
     aug_name: str = ""  # matched augment, readable
     aug_wpa: float | None = None
     curse: str = ""  # Eldritch penalty attached to an item
+    own_wpa: float = 0.0  # the offer's own record, before build-path adjustments
+    toward: str = ""  # the item this part builds into
+    why: str = ""  # short reason shown to the player
 
 
 @dataclass
@@ -56,6 +59,8 @@ class Shop:
     stage: int | None = None
     unit: float | None = None
     notes: list[str] = field(default_factory=list)
+    lines: list = field(default_factory=list)  # every text line read, kept for non-shop screens
+    is_shop: bool = False
 
 
 def _numbers(text: str) -> list[int]:
@@ -104,9 +109,10 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
     elif totals:
         unit = totals[0].h * 17.8
     else:
-        shop.notes.append("Shop not found on screen (no TOTAL labels). Open the shop and try again.")
+        shop.lines = lines
+        shop.notes.append("No shop or choice found on screen. Open the shop and try again.")
         return shop
-    shop.unit = unit
+    shop.unit, shop.lines, shop.is_shop = unit, lines, True
 
     for ln in lines:
         m = re.search(r"STAGE\s*(\d)", ln.text, re.I)
@@ -351,32 +357,76 @@ def _cy(self: Offer) -> float:
 Offer.cy_ = _cy  # type: ignore[attr-defined]
 
 
+PART_OWN_WEIGHT = 0.5  # how much of a part's own record counts next to the item it builds into
+UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less than one you can
+
+
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
-          gold: int | None = None) -> list[Offer]:
+          gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
-    Value = win-probability added for this hero, minus what the gold is worth if kept.
-    Offers you cannot afford, or that are worth less than keeping the gold, get 0. Items you already own are
-    left out. Pass `gold` to override the amount read from the screen.
+    A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
+    proportion to how much of the remaining cost it covers, so parts of a nearly finished or strong item
+    rank high and parts of a weak item rank low, whatever the part's own record. Half of the part's own
+    record is added on top. A part that combines with something you already own counts toward that item.
+
+    Offers you cannot afford, or that are worth less than keeping the gold, get 0. Things you already own
+    are left out. Pass `gold` to override the amount read from the screen.
     """
+    if not shop.is_shop:
+        return score_choices(shop, data, hero, diff, owned_souvs or set())
+    owned_items, owned_souvs = owned_items or set(), owned_souvs or set()
     act = shop.stage or (1 if rnd is None else (1 if rnd <= 4 else 2 if rnd <= 9 else 3))
     gold = shop.gold if gold is None else gold
     hurdle = data.buy_hurdle(act)
+    cards = {o.column: o for o in shop.offers if o.kind == "card"}
+    for c in cards.values():
+        c.wpa, c.source = data.lookup_wpa(hero, diff, act, rnd, "card", c.sidxs)
+        c.own_wpa = c.wpa
     for o in shop.offers:
+        if o.kind == "card":
+            continue
+        o.why, o.toward = "", ""
         if o.kind == "aug" or o.aug_titles:
             tries = [data.match_scroll(hero, t, o.aug_stats) for t in o.aug_titles]
             sidx, name, exact = max(tries, key=lambda t: (t[0] is not None, t[2]), default=(None, "", False))
             if sidx is not None:
                 w, src = data.lookup_wpa(hero, diff, act, rnd, "scroll", [sidx])
                 o.aug_name, o.aug_wpa = data.pretty(name, hero), w
+                need = data.scroll_souvenir(name)
+                if need is not None and owned_souvs and need not in owned_souvs:
+                    o.aug_wpa, o.why = 0.0, f"needs {data.S[need]}, which you don't have"
+                elif need is not None and not owned_souvs:
+                    o.why = f"only useful if you have {data.S[need]}"
                 if o.kind == "aug":
-                    o.name, o.sidxs, o.wpa, o.source = "Augment: " + o.aug_name, [sidx], w, src + ("" if exact else ", closest match")
+                    o.name, o.sidxs, o.wpa, o.source = "Augment: " + o.aug_name, [sidx], o.aug_wpa, src + ("" if exact else ", closest match")
             elif o.kind == "aug":
                 o.wpa, o.source = 0.0, "augment not in the data for this hero"
         if o.kind != "aug":
-            o.wpa, o.source = data.lookup_wpa(hero, diff, act, rnd, o.kind, o.sidxs)
-            if o.aug_wpa is not None:
-                o.wpa = round(o.wpa + o.aug_wpa, 2)  # the item comes with this augment already on it
+            o.own_wpa, o.source = data.lookup_wpa(hero, diff, act, rnd, o.kind, o.sidxs)
+            o.wpa = o.own_wpa
+        if o.kind == "comp":
+            card = cards.get(o.column)
+            build, o.wpa = 0.0, PART_OWN_WEIGHT * o.own_wpa
+            if card is not None and card.price:
+                can_finish = gold is None or card.price <= gold
+                build = card.wpa * min(1.0, (o.price or 0) / card.price) * (1.0 if can_finish else UNFINISHED_DISCOUNT)
+                o.toward = card.name
+                o.why = f"toward {card.name} ({card.wpa:+.1f})" + ("" if can_finish else ", can't finish yet")
+            up = data.upgrade_with_owned(hero, diff, act, o.key, owned_items) if o.key else None
+            if up and up[0] > build:
+                build, o.toward, o.why = up[0], up[1], f"makes {up[1]} with your {up[2]}"
+            o.wpa = round(o.wpa + build, 2)
+        elif o.kind == "lto" and o.key:
+            if o.key in owned_items:
+                o.owned, o.why = True, "you already have one"
+            up = data.upgrade_with_owned(hero, diff, act, o.key, owned_items)
+            if up and up[0] > 0:
+                o.wpa, o.toward, o.why = round(o.wpa + up[0], 2), up[1], f"makes {up[1]} with your {up[2]}"
+        elif o.kind == "souv" and o.sidxs and o.sidxs[0] in owned_souvs:
+            o.owned, o.why = True, "you already have it"
+        if o.kind != "aug" and o.aug_wpa is not None:
+            o.wpa = round(o.wpa + o.aug_wpa, 2)  # the item comes with this augment already on it
         o.value = o.wpa - (o.price or 0) / 100 * hurdle
         o.affordable = gold is None or (o.price or 0) <= gold
     buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]
@@ -388,6 +438,67 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             if o.affordable:
                 o.share = 100 * max(0.0, o.value) / total
     return sorted(buyable, key=lambda o: (-o.share, -o.value))
+
+
+def score_choices(shop: Shop, data: MomData, hero: str, diff: str, owned_souvs: set[int]) -> list[Offer]:
+    """A screen that is not the shop: a souvenir pick, souvenir versus augment, or an event stall.
+
+    Every option named on screen that the data knows is ranked, and 100 points are split between them.
+    """
+    tables = data.choice_options(hero, diff)
+    found: dict[str, Offer] = {}
+    for ln in shop.lines:
+        t = _norm(ln.text)
+        if len(t) < 5:
+            continue
+        for src in ("dealer", "door", "event"):
+            best, ratio = None, 0.0
+            for name in tables[src]:
+                n = _norm(name.split("(")[0])
+                r = 1.0 if n == t else difflib.SequenceMatcher(None, t, n).ratio()
+                if r > ratio:
+                    best, ratio = name, r
+            if best and ratio >= (0.84 if len(t) >= 8 else 0.95) and best not in found:
+                found[best] = Offer("", best, "choice", ln.x, ln.y, ln.h * 2, ln.h * 2, seen_by="text", source=src)
+    # Beside souvenirs, an augment option is the dealer's souvenir augment, whatever the button calls it.
+    if any(_norm(k) in data.souvenirs for k in found):
+        for k in [k for k, o in found.items() if "Augment" in k and k not in tables["dealer"]]:
+            del found[k]
+        for ln in shop.lines:
+            if re.search(r"AUGMENT", ln.text, re.I) and not any("Augment" in k for k in found):
+                want = "Legendary" if re.search(r"LEGEND", ln.text, re.I) else "Rare"
+                alias = next((k for k in tables["dealer"] if "Augment" in k and want in k), None) or next(
+                    (k for k in tables["dealer"] if "Augment" in k), None)
+                if alias:
+                    found[alias] = Offer("", alias, "choice", ln.x, ln.y, ln.h * 2, ln.h * 2, seen_by="text", source="dealer")
+    offers = list(found.values())
+    if len(offers) < 2:
+        shop.offers = []
+        return []
+    # A souvenir is recorded in both the starting pick and the post-boss dealer. With an augment option on
+    # screen it is the dealer; otherwise use the starting-pick record when there is one.
+    dealer = any("Augment" in o.name for o in offers)
+    for o in offers:
+        order = ("dealer", "door", "event") if dealer else ("door", "dealer", "event")
+        src = next(s_ for s_ in order if o.name in tables[s_])
+        o.wpa = o.own_wpa = tables[src][o.name]
+        o.source = {"dealer": "souvenir dealer record", "door": "starting souvenir record", "event": "event stall record"}[src]
+        sidx = data.souvenirs.get(_norm(o.name))
+        if sidx is not None and sidx in owned_souvs:
+            o.owned, o.why = True, "you already have it"
+        if "Augment" in o.name and not owned_souvs:
+            o.why = "random augment for a souvenir you own"
+        o.value, o.price, o.affordable = o.wpa, 0, True
+    live = [o for o in offers if not o.owned]
+    total = sum(max(0.0, o.value) for o in live)
+    for o in offers:
+        o.share = 100 * max(0.0, o.value) / total if (total > 0 and not o.owned) else 0.0
+    shop.offers, shop.notes = offers, []
+    return sorted(live, key=lambda o: (-o.share, -o.value))
+
+
+def _norm(s_: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", s_.upper())
 
 
 if __name__ == "__main__":
@@ -402,7 +513,8 @@ if __name__ == "__main__":
     d, lib_ = MomData(), IconLib()
     t1 = time.time()
     s = read_shop(img, d, lib_)
-    ranked = score(s, d, hero_arg)
+    own = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else set()
+    ranked = score(s, d, hero_arg, owned_items=own)
     print(f"load {t1 - t0:.1f}s, read {time.time() - t1:.1f}s | gold={s.gold} stage={s.stage} unit={s.unit}")
     for o in s.offers:
         if o.kind == "card":
@@ -411,7 +523,7 @@ if __name__ == "__main__":
         print(f"  {o.share:5.1f}  {o.kind:4s} col{o.column} {o.name:28s} {o.price:>5}g  WPA {o.wpa:+.2f} value {o.value:+.2f}"
               f"  {'' if o.affordable else 'CANNOT AFFORD '}({o.source}) [{o.seen_by}]"
               + (f" +aug {o.aug_name} {o.aug_wpa:+.2f}" if o.aug_wpa is not None and o.kind != "aug" else "")
-              + (f" cursed: {o.curse}" if o.curse else ""))
+              + (f" cursed: {o.curse}" if o.curse else "") + (f" | {o.why}" if o.why else ""))
     for o in s.offers:
         if o.owned:
             print(f"  owned: {o.name}")

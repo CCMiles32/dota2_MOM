@@ -41,6 +41,12 @@ land off target; the list in the overlay is still right.
   items carrying an Eldritch penalty say so. Things you already own are listed separately and get no points.
 - **Gold**: read from the screen. If it reads wrong or is missing, type your gold in the Gold box; leave it
   blank to go back to reading it.
+- **My items & souvenirs**: type a name and press Enter to add what you are carrying; click an entry to
+  remove it; "New run" clears the list. Parts the shop marks OWNED are added for you. The list is used to
+  value parts that combine with your items, to skip duplicates, and to ignore souvenir augments for
+  souvenirs you do not have.
+- **Souvenir or augment screens**: press the button on a souvenir pick, a souvenir-versus-augment offer or
+  an event stall, and the options named on screen are ranked the same way, out of 100.
 - **Best build**: opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
   for your hero at the chosen difficulty, so you can see what to build toward.
 
@@ -54,8 +60,11 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - **Augments and souvenirs**: the augment panel, and the augment attached to an item, are matched to the
   data by their title and stat names. Souvenirs offered as limited time offers are matched by name.
 - **Scoring** (`shop.py`, `mom_data.py`): each offer's value is its win-probability added (WPA) for your hero
-  at this stage, from the project's published dashboard data, minus what its gold is worth if kept. An item
-  that comes with an augment gets the augment's value added. The same lookup order and gold constant as the
+  at this stage, from the project's published dashboard data, minus what its gold is worth if kept.
+  A part is valued mainly by the item it builds into: it earns that item's WPA in proportion to how much
+  of the remaining cost it covers (reduced when you cannot afford to finish the item this visit), plus
+  half of the part's own record. If a part combines with something you own into a better item, that item
+  is used instead. An item that comes with an augment gets the augment's value added. The same lookup order and gold constant as the
   dashboard's shop simulator are used. The 100 points are split in proportion to that value. Offers you
   cannot afford, or that are worth less than keeping the gold, get 0. If nothing is worth buying it says to
   save your gold.
@@ -66,6 +75,9 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - Eldritch penalties are shown but do not lower an item's score.
 - The build targets at the top are read but get no points: you buy their parts, not the target.
 - When a price cannot be read, the item's normal price is used.
+- Your inventory is typed in, not read from the screen.
+- The souvenir and event screens are matched by the names printed on them and were built without an
+  example screenshot, so they may need tuning.
 
 ## Test without the game
 

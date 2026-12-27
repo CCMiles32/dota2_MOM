@@ -253,3 +253,52 @@ class MomData:
         augments = [(self.pretty(self.S[r[0]], hero), r[3]) for r in ag[:top]]
         souv = sorted(((self.S[int(k)], v) for k, v in (hd.get("ssw") or {}).items()), key=lambda t: -t[1])[:top]
         return {"Items": items, "Antiques": antiques, "Augments": augments, "Souvenirs": souv}
+
+    # ---- what you own ------------------------------------------------------
+    def inventory_names(self) -> dict[str, tuple[str, object]]:
+        """Display name -> ("item", key) or ("souv", string index), for the owned-items picker."""
+        out: dict[str, tuple[str, object]] = {}
+        for key in self.items:
+            out.setdefault(self.item_name(key), ("item", key))
+        for sidx in self.souvenirs.values():
+            out.setdefault(self.S[sidx], ("souv", sidx))
+        return dict(sorted(out.items()))
+
+    def scroll_souvenir(self, scroll_name: str) -> int | None:
+        """The souvenir an augment belongs to ('Relic Side Gunner Fire Rate' -> Side Gunner), if any."""
+        if not scroll_name.startswith("Relic "):
+            return None
+        t = norm(scroll_name[6:])
+        hits = [(len(nm), sidx) for nm, sidx in self.souvenirs.items() if t.startswith(nm)]
+        return max(hits)[1] if hits else None
+
+    def upgrade_with_owned(self, hero: str, diff: str, act: int, key: str, owned: set[str]) -> tuple[float, str, str] | None:
+        """Best item that `key` builds into together with something you already own.
+
+        Returns (that item's WPA, its name, the owned part's name), or None.
+        """
+        best = None
+        for target in self.items[key].get("in") or []:
+            rec = self.items.get(target)
+            if not rec or not rec.get("rec"):
+                continue
+            parts = [p for p in rec["rec"][0] if p != key]
+            have = [p for p in parts if p in owned]
+            if not have:
+                continue
+            w, _ = self.lookup_wpa(hero, diff, act, None, "card", list(rec["rs"]))
+            share = (self.items[key].get("c") or 0) / max(1, rec.get("c") or 1)
+            cand = (w * min(1.0, share * (1 + len(have))), self.item_name(target), self.item_name(have[0]))
+            if best is None or cand[0] > best[0]:
+                best = cand
+        return best
+
+    # ---- souvenir / augment / event choices --------------------------------
+    def choice_options(self, hero: str, diff: str) -> dict[str, dict[str, float]]:
+        """Named choices outside the shop and their WPA: {"dealer": .., "door": .., "event": ..}."""
+        hd = (self.slice(diff).get("hd") or {}).get(hero) or (self._slices["all"]["hd"].get(hero) or {})
+        return {
+            "dealer": {self.S[r[0]]: r[3] for r in hd.get("sd", [])},
+            "door": {self.S[r[0]]: r[3] for r in hd.get("dp", [])},
+            "event": {self.S[r[1]]: r[4] for r in hd.get("ev", [])},
+        }

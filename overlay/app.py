@@ -108,8 +108,10 @@ class Overlay:
         row2.pack(fill="x", padx=8, pady=2)
         tk.Label(row2, text="Gold", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         self.gold_var = tk.StringVar()
-        tk.Entry(row2, textvariable=self.gold_var, width=7, bg="#22252e", fg=FG, insertbackground=FG, bd=0,
-                 font=("Consolas", 10)).pack(side="left", padx=(4, 6), ipady=2)
+        gold_entry = tk.Entry(row2, textvariable=self.gold_var, width=7, bg="#22252e", fg=FG, insertbackground=FG, bd=0,
+                              font=("Consolas", 10))
+        gold_entry.pack(side="left", padx=(4, 6), ipady=2)
+        gold_entry.bind("<Button-1>", lambda e: gold_entry.focus_force(), add="+")
         tk.Label(row2, text="blank = read from screen", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
 
         self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})" if WINDOWS else "Shop suggestion", command=self.suggest, bg=GOLD,
@@ -122,6 +124,29 @@ class Overlay:
         self.status.pack(fill="x", padx=8)
         self.result = tk.Frame(root, bg=BG)
         self.result.pack(fill="x", padx=8, pady=(2, 4))
+
+        # What you own: used to skip duplicates and to value parts that combine with your items.
+        self.inv_names = self.data.inventory_names()
+        self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
+        self.inv_open = False
+        self.inv_btn = tk.Button(root, text="", command=self._toggle_inv, bg="#22252e", fg=FG, bd=0,
+                                 activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
+        self.inv_btn.pack(fill="x", padx=8, pady=(0, 4))
+        self.inv = tk.Frame(root, bg=BG)
+        add = tk.Frame(self.inv, bg=BG)
+        add.pack(fill="x")
+        self.inv_var = tk.StringVar()
+        self.inv_box = ttk.Combobox(add, textvariable=self.inv_var, values=list(self.inv_names), width=24)
+        self.inv_box.pack(side="left")
+        self.inv_box.bind("<KeyRelease>", self._filter_inv)
+        self.inv_box.bind("<Return>", lambda e: self._add_owned())
+        self.inv_box.bind("<<ComboboxSelected>>", lambda e: self._add_owned())
+        self.inv_box.bind("<Button-1>", lambda e: self.inv_box.focus_force(), add="+")
+        tk.Button(add, text="Add", command=self._add_owned, bg="#2b2f3a", fg=FG, bd=0, padx=6).pack(side="left", padx=4)
+        tk.Button(add, text="New run", command=self._clear_owned, bg="#2b2f3a", fg=MUTED, bd=0, padx=6).pack(side="left")
+        self.chips = tk.Frame(self.inv, bg=BG)
+        self.chips.pack(fill="x", pady=(3, 0))
+        self._draw_owned()
 
         self.build_open = False
         self.build_btn = tk.Button(root, text="Best build ▸", command=self._toggle_build, bg="#22252e", fg=FG, bd=0,
@@ -146,7 +171,8 @@ class Overlay:
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
     def _save(self):
-        self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get())
+        self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
+                        owned=list(getattr(self, "owned", self.cfg.get("owned", []))))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -209,7 +235,8 @@ class Overlay:
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
             typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
             self.typed_gold = int(typed) if typed else None
-            ranked = score(shop, self.data, hero, diff, gold=self.typed_gold) if shop.offers else []
+            items, souvs = self._owned_sets()
+            ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs)
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -229,21 +256,32 @@ class Overlay:
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
-        if self.typed_gold is not None:
+        for o in shop.offers:  # the shop itself says what you own: remember it
+            if o.owned and o.kind == "comp" and o.name in self.inv_names and o.name not in self.owned:
+                self._add_owned(o.name)
+        choice = not shop.is_shop
+        if choice:
+            self.status.config(text=f"{self.hero_var.get()} · choice screen · {len(ranked)} options", fg=MUTED)
+        if choice:
+            pass
+        elif self.typed_gold is not None:
             gold = f"{self.typed_gold:,} gold (typed)"
         elif shop.gold is not None:
             gold = f"{shop.gold:,} gold"
         else:
             gold = "gold not read: type it in"
-        self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} · {len(ranked)} offers",
-                           fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
+        if not choice:
+            self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} · {len(ranked)} offers",
+                               fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
         top = ranked[0]
         if top.share <= 0:
-            tk.Label(self.result, text="SAVE YOUR GOLD", bg=BG, fg=RED, font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(self.result, text="Nothing here beats keeping the gold.", bg=BG, fg=MUTED,
-                     font=("Segoe UI", 8)).pack(anchor="w")
+            tk.Label(self.result, text="NONE LOOK GOOD" if choice else "SAVE YOUR GOLD", bg=BG, fg=RED,
+                     font=("Segoe UI", 13, "bold")).pack(anchor="w")
+            tk.Label(self.result, text="No option here has a positive record." if choice else "Nothing here beats keeping the gold.",
+                     bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
         else:
-            tk.Label(self.result, text=f"BUY  {top.name}", bg=BG, fg=GREEN, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+            tk.Label(self.result, text=f"{'TAKE' if choice else 'BUY'}  {top.name}", bg=BG, fg=GREEN,
+                     font=("Segoe UI", 13, "bold"), wraplength=300, justify="left").pack(anchor="w")
         for o in ranked:
             line = tk.Frame(self.result, bg=BG)
             line.pack(fill="x", pady=1)
@@ -257,13 +295,65 @@ class Overlay:
                 tag += f"\n   with {o.aug_name}"
             if o.curse:
                 tag += f"\n   cursed: {o.curse}"
-            tk.Label(line, text=f"{o.name}  {o.price:,}g{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w",
+            if o.why:
+                tag += f"\n   {o.why}"
+            price = f"  {o.wpa:+.1f}" if choice else f"  {o.price:,}g"
+            tk.Label(line, text=f"{o.name}{price}{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w",
                      justify="left", wraplength=230).pack(side="left")
-        owned = [o.name for o in shop.offers if o.owned]
+        owned = [o.name + (f" ({o.why})" if o.why else "") for o in shop.offers if o.owned]
         if owned:
             tk.Label(self.result, text="Already owned: " + ", ".join(owned), bg=BG, fg=MUTED, font=("Segoe UI", 8),
                      wraplength=290, justify="left").pack(anchor="w", pady=(3, 0))
         self._mark(ranked, top, origin)
+
+    # ---- what you own -----------------------------------------------------
+    def _toggle_inv(self):
+        self.inv_open = not self.inv_open
+        if self.inv_open:
+            self.inv.pack(fill="x", padx=8, pady=(0, 6), after=self.inv_btn)
+        else:
+            self.inv.pack_forget()
+        self._draw_owned()
+
+    def _filter_inv(self, event):
+        if event.keysym in ("Return", "Up", "Down", "Escape"):
+            return
+        typed = self.inv_var.get().lower()
+        self.inv_box["values"] = [n for n in self.inv_names if typed in n.lower()][:40]
+
+    def _add_owned(self, name: str | None = None):
+        typed = (name or self.inv_var.get()).strip().lower()
+        if not typed:
+            return
+        match = next((n for n in self.inv_names if n.lower() == typed), None) or next(
+            (n for n in self.inv_names if n.lower().startswith(typed)), None) or next(
+            (n for n in self.inv_names if typed in n.lower()), None)
+        if match and match not in self.owned:
+            self.owned.append(match)
+        if name is None:
+            self.inv_var.set("")
+            self.inv_box["values"] = list(self.inv_names)
+        self._draw_owned()
+        self._save()
+
+    def _clear_owned(self):
+        self.owned.clear()
+        self._draw_owned()
+        self._save()
+
+    def _draw_owned(self):
+        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned)}) " + ("▾" if self.inv_open else "▸"))
+        for w in self.chips.winfo_children():
+            w.destroy()
+        for i, name in enumerate(self.owned):
+            souv = self.inv_names[name][0] == "souv"
+            tk.Button(self.chips, text=f"{name} ✕", command=lambda n=name: (self.owned.remove(n), self._draw_owned(), self._save()),
+                      bg="#2b2f3a", fg=GOLD if souv else FG, bd=0, font=("Segoe UI", 8), padx=4, anchor="w"
+                      ).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 4), pady=1)
+
+    def _owned_sets(self) -> tuple[set[str], set[int]]:
+        kinds = [self.inv_names[n] for n in self.owned]
+        return {v for k, v in kinds if k == "item"}, {v for k, v in kinds if k == "souv"}
 
     # ---- best build -------------------------------------------------------
     def _toggle_build(self):
