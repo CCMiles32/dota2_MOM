@@ -294,7 +294,7 @@ class Overlay:
             if o.kind != "aug" and o.aug_name:
                 tag += f"\n   with {o.aug_name}"
             if o.curse:
-                tag += f"\n   cursed: {o.curse}"
+                tag += f"\n   {'costs' if choice else 'cursed'}: {o.curse}"
             if o.why:
                 tag += f"\n   {o.why}"
             price = f"  {o.wpa:+.1f}" if choice else f"  {o.price:,}g"

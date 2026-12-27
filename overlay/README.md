@@ -45,8 +45,9 @@ land off target; the list in the overlay is still right.
   remove it; "New run" clears the list. Parts the shop marks OWNED are added for you. The list is used to
   value parts that combine with your items, to skip duplicates, and to ignore souvenir augments for
   souvenirs you do not have.
-- **Souvenir or augment screens**: press the button on a souvenir pick, a souvenir-versus-augment offer or
-  an event stall, and the options named on screen are ranked the same way, out of 100.
+- **Souvenir or augment screens**: press the button on Crumpy's free souvenir pick at the start, or on the
+  reward after a boss (souvenirs versus a random souvenir augment), and the cards are ranked the same way,
+  out of 100, with the cost printed on each card shown beside it.
 - **Best build**: opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
   for your hero at the chosen difficulty, so you can see what to build toward.
 
@@ -76,8 +77,8 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - The build targets at the top are read but get no points: you buy their parts, not the target.
 - When a price cannot be read, the item's normal price is used.
 - Your inventory is typed in, not read from the screen.
-- The souvenir and event screens are matched by the names printed on them and were built without an
-  example screenshot, so they may need tuning.
+- The souvenir screens (Crumpy's free souvenir at the start and reward after each boss) were tuned on
+  frames from gameplay videos. Other event stalls are matched by name only and are untested.
 
 ## Test without the game
 

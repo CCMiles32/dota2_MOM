@@ -6,6 +6,7 @@ Reads only pixels: text with Windows OCR, item icons by template matching. Nothi
 from __future__ import annotations
 
 import difflib
+import collections
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -472,12 +473,27 @@ def score_choices(shop: Shop, data: MomData, hero: str, diff: str, owned_souvs: 
                 if alias:
                     found[alias] = Offer("", alias, "choice", ln.x, ln.y, ln.h * 2, ln.h * 2, seen_by="text", source="dealer")
     offers = list(found.values())
+    # Each reward card prints its cost at the bottom ("LOSE 3 ALL STATS.", "ATTACK SPEED: -5").
+    W = max((ln.x + ln.w for ln in shop.lines), default=1920)
+    for o in offers:
+        title = next((ln for ln in shop.lines if ln.x == o.x and ln.y == o.y), None)
+        if title is None:
+            continue
+        # Put the mark on the round picture above the title, not over its letters.
+        o.x, o.y, o.w, o.h = title.cx - 2 * title.h, title.y - 4.8 * title.h, 4 * title.h, 4 * title.h
+        costs = [ln.text.strip() for ln in shop.lines
+                 if abs(ln.cx - title.cx) < 0.06 * W and 0.08 * W < ln.y - title.y < 0.22 * W
+                 and re.search(r"^LOSE\b|:\s*-\s*\d", ln.text, re.I)]
+        if costs:
+            o.curse = collections.Counter(costs).most_common(1)[0][0].rstrip(".")
     if len(offers) < 2:
         shop.offers = []
         return []
     # A souvenir is recorded in both the starting pick and the post-boss dealer. With an augment option on
     # screen it is the dealer; otherwise use the starting-pick record when there is one.
-    dealer = any("Augment" in o.name for o in offers)
+    heading = " ".join(ln.text for ln in shop.lines).upper()
+    dealer = "FREE SOUVENIR" not in heading and "DOOR PRIZE" not in heading and (
+        "YOUR REWARD" in heading or any("Augment" in o.name for o in offers))
     for o in offers:
         order = ("dealer", "door", "event") if dealer else ("door", "dealer", "event")
         src = next(s_ for s_ in order if o.name in tables[s_])
