@@ -1,0 +1,858 @@
+{
+  "1": {
+    "modifier_id": 1,
+    "internal_name": "the_fool",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Fool",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_TeamRewardGold\": 10.0, \"EDarkCarnivalGameModeAttribute_TeamRewardXP\": 10.0, \"EDarkCarnivalGameModeAttribute_EnemyCount\": 10.0}}"
+  },
+  "2": {
+    "modifier_id": 2,
+    "internal_name": "the_magician",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Magician",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS\": -3.0, \"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": 6.0}}"
+  },
+  "3": {
+    "modifier_id": 3,
+    "internal_name": "the_high_priestess",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The High Priestess",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "4": {
+    "modifier_id": 4,
+    "internal_name": "the_empress",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Empress",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": 12.0, \"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": -8.0, \"MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE\": 12.0}}"
+  },
+  "5": {
+    "modifier_id": 5,
+    "internal_name": "the_emperor",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Emperor",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE\": 15.0, \"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": -8.0, \"MODIFIER_PROPERTY_ATTACKSPEED_PERCENTAGE\": 15.0}}"
+  },
+  "6": {
+    "modifier_id": 6,
+    "internal_name": "the_heirophant",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Heirophant",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "9": {
+    "modifier_id": 9,
+    "internal_name": "strength",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Strength",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE\": 9.0, \"MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION\": -3.0}}"
+  },
+  "7": {
+    "modifier_id": 7,
+    "internal_name": "the_lovers",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Lovers",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "8": {
+    "modifier_id": 8,
+    "internal_name": "the_chariot",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Chariot",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": 7.0, \"MODIFIER_PROPERTY_HEALTH_BONUS\": -150.0}}"
+  },
+  "10": {
+    "modifier_id": 10,
+    "internal_name": "the_hermit",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Hermit",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_RewardGold\": -10.0, \"EDarkCarnivalGameModeAttribute_RewardXP\": -10.0}, \"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_INCOMING_DAMAGE_PERCENTAGE\": -20.0}}"
+  },
+  "11": {
+    "modifier_id": 11,
+    "internal_name": "wheel_of_fortune",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Wheel Of Fortune",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopReroll\": 1.0}}"
+  },
+  "12": {
+    "modifier_id": 12,
+    "internal_name": "justice",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Justice",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "13": {
+    "modifier_id": 13,
+    "internal_name": "the_hanged_man",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Hanged Man",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_HEALTH_BONUS\": -300.0}}"
+  },
+  "14": {
+    "modifier_id": 14,
+    "internal_name": "death",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Death",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "15": {
+    "modifier_id": 15,
+    "internal_name": "temperance",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Temperance",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopItemSlot\": 2.0, \"EDarkCarnivalGameModeAttribute_ShopDiscount\": -15.0}}"
+  },
+  "16": {
+    "modifier_id": 16,
+    "internal_name": "the_devil",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Devil",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT\": 20.0, \"MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS\": -3.0}}"
+  },
+  "17": {
+    "modifier_id": 17,
+    "internal_name": "the_tower",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Tower",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_HEALTH_BONUS\": 200.0, \"MODIFIER_PROPERTY_MANA_BONUS\": 100.0, \"MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE\": -10.0}}"
+  },
+  "18": {
+    "modifier_id": 18,
+    "internal_name": "the_star",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Star",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE\": 8.0, \"MODIFIER_PROPERTY_ATTACKSPEED_PERCENTAGE\": -8.0}}"
+  },
+  "19": {
+    "modifier_id": 19,
+    "internal_name": "the_moon",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Moon",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "20": {
+    "modifier_id": 20,
+    "internal_name": "the_sun",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The Sun",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "21": {
+    "modifier_id": 21,
+    "internal_name": "judgement",
+    "modifier_type": "ArcanaCard",
+    "display_name": "Judgement",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_EndRoundKillsRewardGold\": 100.0, \"EDarkCarnivalGameModeAttribute_EndRoundKillsRewardXP\": 100.0}}"
+  },
+  "22": {
+    "modifier_id": 22,
+    "internal_name": "the_world",
+    "modifier_type": "ArcanaCard",
+    "display_name": "The World",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "23": {
+    "modifier_id": 23,
+    "internal_name": "elite_extra_strong",
+    "modifier_type": "Elite",
+    "display_name": "Deadly",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_TOTALDAMAGEOUTGOING_PERCENTAGE\": 25.0}}"
+  },
+  "24": {
+    "modifier_id": 24,
+    "internal_name": "elite_extra_fast",
+    "modifier_type": "Elite",
+    "display_name": "Quick",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": 35.0, \"MODIFIER_PROPERTY_SLOW_RESISTANCE_STACKING\": 35.0, \"MODIFIER_PROPERTY_CASTTIME_PERCENTAGE\": 35.0}}"
+  },
+  "25": {
+    "modifier_id": 25,
+    "internal_name": "elite_shock",
+    "modifier_type": "Elite",
+    "display_name": "Shock",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "26": {
+    "modifier_id": 26,
+    "internal_name": "elite_burning",
+    "modifier_type": "Elite",
+    "display_name": "Burning",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "27": {
+    "modifier_id": 27,
+    "internal_name": "elite_freezing",
+    "modifier_type": "Elite",
+    "display_name": "Freezing",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "41": {
+    "modifier_id": 41,
+    "internal_name": "elite_meteoric",
+    "modifier_type": "Elite",
+    "display_name": "Meteoric",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "42": {
+    "modifier_id": 42,
+    "internal_name": "elite_flicker",
+    "modifier_type": "Elite",
+    "display_name": "Flickering",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "43": {
+    "modifier_id": 43,
+    "internal_name": "elite_bulwark",
+    "modifier_type": "Elite",
+    "display_name": "Bulwark",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "107": {
+    "modifier_id": 107,
+    "internal_name": "elite_shell",
+    "modifier_type": "Elite",
+    "display_name": "Shell",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "108": {
+    "modifier_id": 108,
+    "internal_name": "elite_swarm",
+    "modifier_type": "Elite",
+    "display_name": "Swarm",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "109": {
+    "modifier_id": 109,
+    "internal_name": "elite_disable",
+    "modifier_type": "Elite",
+    "display_name": "Disabling",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "110": {
+    "modifier_id": 110,
+    "internal_name": "elite_frenzy",
+    "modifier_type": "Elite",
+    "display_name": "Frenzied",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "111": {
+    "modifier_id": 111,
+    "internal_name": "elite_revival",
+    "modifier_type": "Elite",
+    "display_name": "Reviving",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "112": {
+    "modifier_id": 112,
+    "internal_name": "elite_decay",
+    "modifier_type": "Elite",
+    "display_name": "Decaying",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "113": {
+    "modifier_id": 113,
+    "internal_name": "elite_glimmer",
+    "modifier_type": "Elite",
+    "display_name": "Glimmering",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "114": {
+    "modifier_id": 114,
+    "internal_name": "elite_clumsy",
+    "modifier_type": "Elite",
+    "display_name": "Clumsy",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "115": {
+    "modifier_id": 115,
+    "internal_name": "elite_explosive",
+    "modifier_type": "Elite",
+    "display_name": "Explosive",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "116": {
+    "modifier_id": 116,
+    "internal_name": "elite_drunk",
+    "modifier_type": "Elite",
+    "display_name": "Drunk",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": 50.0, \"MODIFIER_PROPERTY_EVASION_CONSTANT\": 40.0}}"
+  },
+  "117": {
+    "modifier_id": 117,
+    "internal_name": "elite_stone",
+    "modifier_type": "Elite",
+    "display_name": "Petrifying",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "118": {
+    "modifier_id": 118,
+    "internal_name": "elite_unstable",
+    "modifier_type": "Elite",
+    "display_name": "Unstable",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "29": {
+    "modifier_id": 29,
+    "internal_name": "blessing_shop_free_reroll",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Shop Free Reroll",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopFreeRerollsPerGame\": 1.0}}"
+  },
+  "30": {
+    "modifier_id": 30,
+    "internal_name": "blessing_shop_item_slot",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Shop Item Slot",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopItemSlot\": 1.0}}"
+  },
+  "32": {
+    "modifier_id": 32,
+    "internal_name": "blessing_starting_enchantment_scroll",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Starting Enchantment Scroll",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_StartingEnchantmentScroll\": 1.0}}"
+  },
+  "33": {
+    "modifier_id": 33,
+    "internal_name": "blessing_bonus_starting_gold",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Starting Gold",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_StartingGold\": 1.0}}"
+  },
+  "34": {
+    "modifier_id": 34,
+    "internal_name": "blessing_shop_reroll_cost",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Shop Reroll Cost",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopRerollCostReduction\": 1.0}}"
+  },
+  "35": {
+    "modifier_id": 35,
+    "internal_name": "blessing_shop_discount_amount",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Shop Discount Amount",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ShopDiscountAmount\": 1.0}}"
+  },
+  "38": {
+    "modifier_id": 38,
+    "internal_name": "blessing_augment_cost",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Augment Cost",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_EnchantmentScrollDiscount\": 1.0}}"
+  },
+  "39": {
+    "modifier_id": 39,
+    "internal_name": "blessing_starting_enchantment_scroll_upgrade",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Starting Enchantment Scroll Upgrade",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_StartingEnchantmentScrollUpgrade\": 1.0}}"
+  },
+  "40": {
+    "modifier_id": 40,
+    "internal_name": "blessing_limited_time_offer_slot",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Limited Time Offer Slot",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_LimitedTimeOfferSlot\": 1.0}}"
+  },
+  "44": {
+    "modifier_id": 44,
+    "internal_name": "blessing_bonus_armor",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Armor",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS\": 1.0}}"
+  },
+  "46": {
+    "modifier_id": 46,
+    "internal_name": "blessing_bonus_magic_resistance",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Magic Resistance",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION\": 1.0}}"
+  },
+  "47": {
+    "modifier_id": 47,
+    "internal_name": "blessing_starting_life",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Starting Life",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_StartingLife\": 1.0}}"
+  },
+  "48": {
+    "modifier_id": 48,
+    "internal_name": "blessing_bonus_movement_speed_pct",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Movement Speed Pct",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": 1.0}}"
+  },
+  "49": {
+    "modifier_id": 49,
+    "internal_name": "blessing_bonus_attack_speed",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Attack Speed",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT\": 1.0}}"
+  },
+  "50": {
+    "modifier_id": 50,
+    "internal_name": "blessing_bonus_attack_speed_pct",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Attack Speed Pct",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACKSPEED_PERCENTAGE\": 1.0}}"
+  },
+  "51": {
+    "modifier_id": 51,
+    "internal_name": "blessing_bonus_spell_amp",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Spell Amp",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": 1.0}}"
+  },
+  "52": {
+    "modifier_id": 52,
+    "internal_name": "blessing_life_cost",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Life Cost",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_LifeCostReduction\": 1.0}}"
+  },
+  "53": {
+    "modifier_id": 53,
+    "internal_name": "blessing_legendary_augment_chance",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Legendary Augment Chance",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_LegendaryAffixChance\": 1.0}}"
+  },
+  "54": {
+    "modifier_id": 54,
+    "internal_name": "blessing_shop_discount_item",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Shop Discount Item",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_DiscountedItemChance\": 1.0}}"
+  },
+  "55": {
+    "modifier_id": 55,
+    "internal_name": "blessing_max_health_per_level",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Max Health Per Level",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_HealthPerLevel\": 1.0}}"
+  },
+  "58": {
+    "modifier_id": 58,
+    "internal_name": "blessing_max_mana_per_level",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Max Mana Per Level",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ManaPerLevel\": 1.0}}"
+  },
+  "60": {
+    "modifier_id": 60,
+    "internal_name": "blessing_potion_effectiveness",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Potion Effectiveness",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_PotionEffectiveness\": 1.0}}"
+  },
+  "61": {
+    "modifier_id": 61,
+    "internal_name": "blessing_bonus_movement_speed",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Movement Speed",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT\": 1.0}}"
+  },
+  "62": {
+    "modifier_id": 62,
+    "internal_name": "blessing_revive_invulnerability",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Revive Invulnerability",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_RespawnInvulnerabilityTime\": 1.0}}"
+  },
+  "63": {
+    "modifier_id": 63,
+    "internal_name": "blessing_max_life",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Max Life",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_MaxLife\": 1.0}}"
+  },
+  "64": {
+    "modifier_id": 64,
+    "internal_name": "blessing_bonus_primary_stat",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Primary Stat",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_PrimaryStat\": 1.0, \"EDarkCarnivalGameModeAttribute_AllStats\": 0.333333}}"
+  },
+  "65": {
+    "modifier_id": 65,
+    "internal_name": "blessing_bonus_primary_stat_per_level",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Primary Stat Per Level",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_PrimaryStatPerLevel\": 1.0, \"EDarkCarnivalGameModeAttribute_AllStatsPerLevel\": 0.333333}}"
+  },
+  "66": {
+    "modifier_id": 66,
+    "internal_name": "blessing_bonus_attack_range",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Attack Range",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACK_RANGE_BONUS\": 1.0}}"
+  },
+  "68": {
+    "modifier_id": 68,
+    "internal_name": "blessing_bonus_aoe",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Aoe",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_AOE_BONUS_CONSTANT_STACKING\": 1.0}}"
+  },
+  "70": {
+    "modifier_id": 70,
+    "internal_name": "blessing_bonus_cast_range",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Cast Range",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_CAST_RANGE_BONUS_STACKING\": 1.0}}"
+  },
+  "71": {
+    "modifier_id": 71,
+    "internal_name": "blessing_bonus_lifesteal",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Lifesteal",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PHYSICAL_LIFESTEAL\": 1.0}}"
+  },
+  "72": {
+    "modifier_id": 72,
+    "internal_name": "blessing_bonus_spell_lifesteal",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Spell Lifesteal",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MAGICAL_LIFESTEAL\": 1.0}}"
+  },
+  "74": {
+    "modifier_id": 74,
+    "internal_name": "blessing_cooldown_reduction",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Cooldown Reduction",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_COOLDOWN_PERCENTAGE\": 1.0}}"
+  },
+  "75": {
+    "modifier_id": 75,
+    "internal_name": "blessing_luck_increase",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Luck Increase",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_Luck\": 1.0}}"
+  },
+  "76": {
+    "modifier_id": 76,
+    "internal_name": "blessing_augment_frequency",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Augment Frequency",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_AugmentFrequency\": 1.0}}"
+  },
+  "77": {
+    "modifier_id": 77,
+    "internal_name": "blessing_revive_knockback",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Revive Knockback",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_RespawnKnockback\": 1.0}}"
+  },
+  "78": {
+    "modifier_id": 78,
+    "internal_name": "blessing_revive_damage",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Revive Damage",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_RespawnDamage\": 1.0}}"
+  },
+  "79": {
+    "modifier_id": 79,
+    "internal_name": "blessing_max_life_starting_life",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Max Life Starting Life",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_MaxLife\": 1.0, \"EDarkCarnivalGameModeAttribute_StartingLife\": 1.0}}"
+  },
+  "80": {
+    "modifier_id": 80,
+    "internal_name": "blessing_bonus_all_stat",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus All Stat",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_BonusAllStats\": 1.0}}"
+  },
+  "81": {
+    "modifier_id": 81,
+    "internal_name": "blessing_augment_affinity",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Augment Affinity",
+    "required_ascension": 0,
+    "attributes_json": "{}"
+  },
+  "82": {
+    "modifier_id": 82,
+    "internal_name": "blessing_bonus_armor_magic_resistance",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Armor Magic Resistance",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PHYSICAL_ARMOR_BONUS\": 1.0, \"MODIFIER_PROPERTY_MAGICAL_RESISTANCE_DIRECT_MODIFICATION\": 2.0}}"
+  },
+  "83": {
+    "modifier_id": 83,
+    "internal_name": "blessing_bonus_attack_damage",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Attack Damage",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE\": 1.0}}"
+  },
+  "84": {
+    "modifier_id": 84,
+    "internal_name": "blessing_bonus_evasion",
+    "modifier_type": "Blessing",
+    "display_name": "Blessing Bonus Evasion",
+    "required_ascension": 0,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_EVASION_CONSTANT\": 1.0}}"
+  },
+  "85": {
+    "modifier_id": 85,
+    "internal_name": "eldritch_move_speed",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Move Speed",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_PERCENTAGE\": -3.0}}"
+  },
+  "86": {
+    "modifier_id": 86,
+    "internal_name": "eldritch_attack_damage",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Attack Damage",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_BASEDAMAGEOUTGOING_PERCENTAGE\": -6.0}}"
+  },
+  "87": {
+    "modifier_id": 87,
+    "internal_name": "eldritch_spell_amplification",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Spell Amplification",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": -4.0}}"
+  },
+  "88": {
+    "modifier_id": 88,
+    "internal_name": "eldritch_attack_speed",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Attack Speed",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACKSPEED_PERCENTAGE\": -5.0}}"
+  },
+  "89": {
+    "modifier_id": 89,
+    "internal_name": "eldritch_max_health",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Max Health",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_EXTRA_HEALTH_PERCENTAGE\": -7.0}}"
+  },
+  "90": {
+    "modifier_id": 90,
+    "internal_name": "eldritch_max_mana",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Max Mana",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_EXTRA_MANA_PERCENTAGE\": -7.0}}"
+  },
+  "91": {
+    "modifier_id": 91,
+    "internal_name": "eldritch_item_gold_cost",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Item Gold Cost",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ItemCostIncrease\": 3.0}}"
+  },
+  "92": {
+    "modifier_id": 92,
+    "internal_name": "eldritch_augment_move_speed",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Move Speed",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT\": -4.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_MOVESPEED_BONUS_CONSTANT\": -4.0}}"
+  },
+  "93": {
+    "modifier_id": 93,
+    "internal_name": "eldritch_augment_attack_damage",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Attack Damage",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE\": -5.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_PREATTACK_BONUS_DAMAGE\": -5.0}}"
+  },
+  "94": {
+    "modifier_id": 94,
+    "internal_name": "eldritch_augment_spell_amplification",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Spell Amplification",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": -1.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_SPELL_AMPLIFY_PERCENTAGE\": -1.0}}"
+  },
+  "95": {
+    "modifier_id": 95,
+    "internal_name": "eldritch_augment_attack_speed",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Attack Speed",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT\": -5.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_ATTACKSPEED_BONUS_CONSTANT\": -5.0}}"
+  },
+  "96": {
+    "modifier_id": 96,
+    "internal_name": "eldritch_augment_max_health",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Max Health",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_HEALTH_BONUS\": -30.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_HEALTH_BONUS\": -30.0}}"
+  },
+  "97": {
+    "modifier_id": 97,
+    "internal_name": "eldritch_augment_max_mana",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Max Mana",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_MANA_BONUS\": -30.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_MANA_BONUS\": -30.0}}"
+  },
+  "98": {
+    "modifier_id": 98,
+    "internal_name": "eldritch_augment_item_gold_cost",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Item Gold Cost",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapGameModeAttributes\": {\"EDarkCarnivalGameModeAttribute_ItemCostIncrease\": 1.0}}"
+  },
+  "99": {
+    "modifier_id": 99,
+    "internal_name": "eldritch_strength",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Strength",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -6.0}}"
+  },
+  "100": {
+    "modifier_id": 100,
+    "internal_name": "eldritch_agility",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Agility",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -6.0}}"
+  },
+  "101": {
+    "modifier_id": 101,
+    "internal_name": "eldritch_intellect",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Intellect",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -6.0}}"
+  },
+  "102": {
+    "modifier_id": 102,
+    "internal_name": "eldritch_all_stats",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch All Stats",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -3.0, \"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -3.0, \"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -3.0}}"
+  },
+  "103": {
+    "modifier_id": 103,
+    "internal_name": "eldritch_augment_strength",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Strength",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -3.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -3.0}}"
+  },
+  "104": {
+    "modifier_id": 104,
+    "internal_name": "eldritch_augment_agility",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Agility",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -3.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -3.0}}"
+  },
+  "105": {
+    "modifier_id": 105,
+    "internal_name": "eldritch_augment_intellect",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment Intellect",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -3.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -3.0}}"
+  },
+  "106": {
+    "modifier_id": 106,
+    "internal_name": "eldritch_augment_all_stats",
+    "modifier_type": "Eldritch",
+    "display_name": "Eldritch Augment All Stats",
+    "required_ascension": 2,
+    "attributes_json": "{\"m_mapModifierFunctions\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -2.0, \"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -2.0, \"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -2.0}, \"m_mapModifierFunctionsPerRarity\": {\"MODIFIER_PROPERTY_STATS_STRENGTH_BONUS\": -2.0, \"MODIFIER_PROPERTY_STATS_AGILITY_BONUS\": -2.0, \"MODIFIER_PROPERTY_STATS_INTELLECT_BONUS\": -2.0}}"
+  }
+}

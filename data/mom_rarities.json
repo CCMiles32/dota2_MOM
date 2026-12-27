@@ -1,0 +1,58 @@
+{
+  "1": {
+    "rarity_id": 1,
+    "key": "common_item",
+    "name": "Common",
+    "min_affix_level": 0,
+    "max_affix_level": 2
+  },
+  "2": {
+    "rarity_id": 2,
+    "key": "uncommon_item",
+    "name": "Uncommon",
+    "min_affix_level": 2,
+    "max_affix_level": 3
+  },
+  "3": {
+    "rarity_id": 3,
+    "key": "rare_item",
+    "name": "Rare",
+    "min_affix_level": 3,
+    "max_affix_level": 4
+  },
+  "4": {
+    "rarity_id": 4,
+    "key": "legendary_item",
+    "name": "Legendary",
+    "min_affix_level": 4,
+    "max_affix_level": 5
+  },
+  "8": {
+    "rarity_id": 8,
+    "key": "ancient_item",
+    "name": "Ancient",
+    "min_affix_level": 5,
+    "max_affix_level": 6
+  },
+  "9": {
+    "rarity_id": 9,
+    "key": "divine_item",
+    "name": "Divine",
+    "min_affix_level": 6,
+    "max_affix_level": 7
+  },
+  "10": {
+    "rarity_id": 10,
+    "key": "immortal_item",
+    "name": "Immortal",
+    "min_affix_level": 7,
+    "max_affix_level": 1000
+  },
+  "6": {
+    "rarity_id": 6,
+    "key": "eldritch_item",
+    "name": "Eldritch",
+    "min_affix_level": 0,
+    "max_affix_level": 0
+  }
+}

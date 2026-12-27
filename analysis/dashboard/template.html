@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Midway of Madness — Analytics &amp; Hero Build Explorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>/*__LOCAL_THEME_CSS__*/
+    .tab-scroll::-webkit-scrollbar { height: 6px; }
+    .tab-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+    .item-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .item-scroll::-webkit-scrollbar-track { background: transparent; }
+    .item-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 9999px; }
+    .bar-transition { transition: width 220ms ease; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <!-- Sticky Top Navigation + Global Difficulty Filter -->
+  <header class="sticky top-0 z-30 bg-[var(--card)] border-b border-[var(--border)]">
+    <div class="max-w-7xl mx-auto px-4 pt-3 pb-2 space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div id="header-logo" class="w-9 h-9 rounded-lg bg-[var(--background)] border border-[var(--border)] flex items-center justify-center font-bold text-sm shrink-0 overflow-hidden">M</div>
+          <div class="min-w-0">
+            <h1 class="text-base font-semibold leading-tight truncate">Midway of Madness Analytics</h1>
+            <p id="header-sub" class="text-xs text-[var(--muted-foreground)] truncate">Loading dataset…</p>
+          </div>
+        </div>
+
+        <!-- Page Switcher -->
+        <nav class="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+          <button id="nav-overview" onclick="switchPage('overview')" class="px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer">
+            Stage &amp; Meta Analytics
+          </button>
+          <button id="nav-hero" onclick="switchPage('hero')" class="px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer">
+            Hero &amp; Round Explorer
+          </button>
+          <button id="nav-sim" onclick="switchPage('sim')" class="px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer">
+            Shop Decision Simulator
+          </button>
+          <button id="nav-upgrades" onclick="switchPage('upgrades')" class="px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer">
+            Upgrade Planner (1–80)
+          </button>
+          <button id="nav-items" onclick="switchPage('items')" class="px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer">
+            Items &amp; Antiques
+          </button>
+        </nav>
+      </div>
+
+      <!-- Difficulty Filter Strip (applies to BOTH pages) -->
+      <div class="flex items-center gap-2 pt-1 border-t border-[var(--card-border)]">
+        <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0">Difficulty:</span>
+        <div id="diff-filter-pills" class="flex items-center gap-1.5 overflow-x-auto tab-scroll pb-0.5 flex-1"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-5 space-y-5">
+    <!-- ==================== PAGE 1: STAGE & META ANALYTICS ==================== -->
+    <section id="page-overview" class="space-y-5">
+      <!-- KPI Strip -->
+      <div id="kpi-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3"></div>
+
+      <!-- Round-by-Round Avg Damage & Hero Deaths (Tied to Rooms & Heroes) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold">Round-by-Round Avg Damage &amp; Hero Deaths (R1–R16 — Tied to Rooms)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Click any round row to inspect when deaths happen &amp; deaths per hero on that round; click any room chip to jump to that room below.</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--warning)"></span>Active Combat Deaths</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--error)"></span>Roshan Chase Deaths</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-8 overflow-x-auto">
+            <table class="w-full text-xs border-collapse min-w-[660px]">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1.5 pr-2 font-medium">Round</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Games</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Dmg Taken</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Dmg Dealt</th>
+                  <th class="py-1.5 px-2 font-medium w-44">Avg Deaths / Game (When)</th>
+                  <th class="py-1.5 pl-2 font-medium">Rooms in Round (Click to Inspect)</th>
+                </tr>
+              </thead>
+              <tbody id="round-summary-body" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+
+          <div class="lg:col-span-4 space-y-3">
+            <div class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span id="round-death-timing-title" class="font-semibold">When Deaths Happen</span>
+                <span class="text-[var(--muted-foreground)] font-mono">Deaths / 100g</span>
+              </div>
+              <div id="round-death-timing-svg" class="w-full overflow-x-auto"></div>
+            </div>
+
+            <div class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+              <div class="flex items-center justify-between gap-2 text-xs border-b border-[var(--border)] pb-1.5">
+                <span id="round-hero-deaths-title" class="font-semibold">Deaths per Hero</span>
+                <span class="text-[var(--muted-foreground)] font-mono">Deaths/g · Taken</span>
+              </div>
+              <div id="round-hero-deaths-list" class="space-y-1 max-h-[260px] overflow-y-auto pr-1"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Deaths vs. Run Success (Win Rate, Max Round & Win/Loss Pace) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold">Deaths vs. Run Success (Win Rate, Avg Max Round &amp; Win/Loss Pace)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Normalized by rounds played or conditioned on checkpoint survival to eliminate run-length survivorship bias.</p>
+          </div>
+          <div id="ds-stat-pills" class="flex flex-wrap items-center gap-2 text-xs font-mono"></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-7 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex flex-wrap rounded-lg border border-[var(--border)] overflow-hidden text-xs">
+                <button data-dsview="dpr" onclick="setDeathSuccessView('dpr')" class="dsview-btn px-2.5 py-1 cursor-pointer">Deaths / Round</button>
+                <button data-dsview="r4" onclick="setDeathSuccessView('r4')" class="dsview-btn px-2.5 py-1 cursor-pointer">Act 1 (R1–4)</button>
+                <button data-dsview="r9" onclick="setDeathSuccessView('r9')" class="dsview-btn px-2.5 py-1 cursor-pointer">Act 2 (R1–9)</button>
+                <button data-dsview="r13" onclick="setDeathSuccessView('r13')" class="dsview-btn px-2.5 py-1 cursor-pointer">Pre-Boss (R1–13)</button>
+                <button data-dsview="rosh" onclick="setDeathSuccessView('rosh')" class="dsview-btn px-2.5 py-1 cursor-pointer">Roshan (R1–13)</button>
+              </div>
+              <span id="ds-view-note" class="text-xs text-[var(--muted-foreground)]"></span>
+            </div>
+            <div id="ds-buckets-chart" class="space-y-2"></div>
+          </div>
+
+          <div class="lg:col-span-5 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="font-semibold">Team Death Pace: Wins vs. Losses</span>
+              <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+                <button id="dspace-cum-btn" onclick="setDeathPaceMode('cum')" class="px-2 py-0.5 cursor-pointer">Cumulative</button>
+                <button id="dspace-rnd-btn" onclick="setDeathPaceMode('rnd')" class="px-2 py-0.5 cursor-pointer">Per Round</button>
+              </div>
+            </div>
+            <div class="flex items-center gap-4 text-xs text-[var(--muted-foreground)]">
+              <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded inline-block" style="background:var(--success)"></span>Winning Runs</span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-3 h-1 rounded inline-block" style="background:var(--error)"></span>Losing Runs</span>
+            </div>
+            <div id="ds-pace-svg" class="w-full overflow-x-auto"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Stage Incoming Damage & Deaths Breakdown -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-semibold">Incoming Hero Damage &amp; Deaths by Room (Tied to Rounds)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Click any room row to inspect when damage &amp; deaths happen (30s buckets) and lethal enemy abilities below.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+              <button data-sfilter="all" onclick="setStageFilter('all')" class="sfilter-btn px-2.5 py-1 cursor-pointer">All</button>
+              <button data-sfilter="boss" onclick="setStageFilter('boss')" class="sfilter-btn px-2.5 py-1 cursor-pointer">Bosses</button>
+              <button data-sfilter="room" onclick="setStageFilter('room')" class="sfilter-btn px-2.5 py-1 cursor-pointer">Rooms</button>
+            </div>
+            <select id="stage-round-filter" onchange="setStageRoundFilter(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs">
+              <option value="all">All Rounds</option>
+            </select>
+            <select id="stage-sort" onchange="renderStageTable()" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs">
+              <option value="dmg_pg">Sort: Dmg / Game</option>
+              <option value="d_pg">Sort: Deaths / Game</option>
+              <option value="magic">Sort: Magical %</option>
+              <option value="phys">Sort: Physical %</option>
+              <option value="pure">Sort: Pure %</option>
+              <option value="max">Sort: Max Hit</option>
+              <option value="nuke">Sort: Nukes (≥750)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-4 text-xs text-[var(--muted-foreground)]">
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-4)"></span>Physical</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-1)"></span>Magical</span>
+          <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--chart-5)"></span>Pure</span>
+          <span class="text-[var(--border)]">|</span>
+          <span>Hit Buckets: <strong class="text-[var(--foreground)]">&lt;50</strong> chip · <strong class="text-[var(--foreground)]">50–250</strong> med · <strong class="text-[var(--foreground)]">250–750</strong> big · <strong class="text-[var(--error)]">≥750</strong> nuke</span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse min-w-[820px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                <th class="py-2 pr-3 font-medium">Room &amp; Rounds</th>
+                <th class="py-2 px-2 font-medium text-right">Games</th>
+                <th class="py-2 px-2 font-medium text-right">Dmg/Game</th>
+                <th class="py-2 px-2 font-medium text-right">Deaths/Game</th>
+                <th class="py-2 px-3 font-medium w-52">Damage Type Mix (Phys / Mag / Pure)</th>
+                <th class="py-2 px-2 font-medium text-right">Mean</th>
+                <th class="py-2 px-2 font-medium text-right">Max Hit</th>
+                <th class="py-2 pl-3 font-medium w-40">Hit-Size Mix (&lt;50 → ≥750)</th>
+              </tr>
+            </thead>
+            <tbody id="stage-table-body" class="divide-y divide-[var(--card-border)]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Stage Deep Dive: Damage + Death Timing Curve + Enemy Abilities -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="deepdive-title" class="text-sm font-semibold">Stage Deep Dive</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">When damage &amp; hero deaths happen (30s buckets) and which enemy abilities score the most kills.</p>
+          </div>
+          <div id="deepdive-pills" class="flex items-center gap-1.5 overflow-x-auto tab-scroll max-w-full pb-1"></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div class="lg:col-span-5 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-1 text-xs">
+              <span class="font-medium">Damage &amp; Deaths Timing (30s)</span>
+              <span class="flex flex-wrap items-center gap-2.5 text-[var(--muted-foreground)]">
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-1 rounded inline-block" style="background:var(--error)"></span>Taken</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-1 rounded inline-block" style="background:var(--chart-2)"></span>Dealt</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--warning);opacity:0.6"></span>Combat D</span>
+                <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--error);opacity:0.65"></span>Rosh D</span>
+              </span>
+            </div>
+            <div id="timing-svg-wrap" class="w-full overflow-x-auto"></div>
+          </div>
+
+          <div class="lg:col-span-7 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 overflow-x-auto">
+            <div class="text-xs font-medium mb-2">Top Enemy Abilities (Small Ticks, Big Nukes &amp; Hero Kills)</div>
+            <table class="w-full text-xs border-collapse min-w-[540px]">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1.5 pr-2 font-medium">Ability / Source</th>
+                  <th class="py-1.5 px-2 font-medium">Type</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Kills</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Hits</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Mean</th>
+                  <th class="py-1.5 px-2 font-medium text-right">Max</th>
+                  <th class="py-1.5 px-2 font-medium text-right">≥750</th>
+                  <th class="py-1.5 pl-2 font-medium text-right">Total Dmg</th>
+                </tr>
+              </thead>
+              <tbody id="ability-table-body" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Team Spread + Roshan Chase & Difficulty -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Team Spread: Wins vs. Losses ("Don't Split Up")</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Avg pairwise distance between alive heroes (Dota units). Losses split wider.</p>
+            </div>
+            <div class="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--success)"></span>Wins</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--error)"></span>Losses</span>
+            </div>
+          </div>
+          <div id="spread-chart" class="space-y-2"></div>
+        </div>
+
+        <div class="lg:col-span-5 space-y-4">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <h2 class="text-sm font-semibold">Active Combat vs. Roshan Chase</h2>
+            <div id="phase-combat-cards" class="grid grid-cols-2 gap-3"></div>
+          </div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold">Win Rate by Difficulty</h2>
+              <span class="text-xs text-[var(--muted-foreground)]">Click any bar to filter</span>
+            </div>
+            <div id="diff-chart" class="space-y-1.5"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Meta Decisions WPA + Global Top Items & Souvenirs -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div>
+            <h2 class="text-sm font-semibold">Meta Decisions WPA by Act</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Confounder-adjusted Win Probability Added vs. passing.</p>
+          </div>
+          <div id="meta-wpa-chart" class="space-y-3"></div>
+        </div>
+
+        <div class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Shop Cards WPA</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Shrunk WPA in selected difficulty.</p>
+            </div>
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden text-xs">
+              <button id="gcard-top-btn" onclick="setGlobalCardMode('top')" class="px-2 py-1 cursor-pointer">Best</button>
+              <button id="gcard-bot-btn" onclick="setGlobalCardMode('bot')" class="px-2 py-1 cursor-pointer">Traps</button>
+            </div>
+          </div>
+          <div id="global-cards-list" class="space-y-1.5"></div>
+        </div>
+
+        <div class="lg:col-span-4 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div>
+            <h2 class="text-sm font-semibold">Top R0 Starting Souvenirs (DoorPrize)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Tagged <span class="font-semibold text-[var(--warning)]">SLEEPER</span> when WPA ≥ +5% &amp; pick rate ≤ 25%.</p>
+          </div>
+          <div id="global-souvs-list" class="space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Interactive Funhouse NPCs (All 17 NPCs Measured) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold">Interactive Funhouse NPCs (All 17 NPCs — Take Rate, Use-vs-Skip WPA &amp; Choices)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Click any NPC card to inspect its offered options, pick rates, and confounder-adjusted WPA.</p>
+          </div>
+          <span id="npc-overview-meta" class="text-xs text-[var(--muted-foreground)] font-mono"></span>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div id="npc-overview-grid" class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-[340px] overflow-y-auto pr-1"></div>
+          <div class="lg:col-span-5 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div id="npc-detail-header" class="flex items-center justify-between gap-2 text-xs font-semibold border-b border-[var(--border)] pb-2"></div>
+            <div id="npc-detail-opts" class="space-y-1.5 max-h-[280px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 2: HERO & ROUND EXPLORER ==================== -->
+    <section id="page-hero" class="hidden space-y-5">
+      <!-- Hero Selector Bar -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="hero-selector-heading" class="text-sm font-semibold">Select a Hero</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Showing stats, Souvenirs, Augments, Event NPCs, and Per-Round Shop WPA for the selected difficulty.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="hero-search" type="text" oninput="renderHeroSelector()" placeholder="Filter heroes…" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs w-40" />
+            <select id="hero-sort" onchange="renderHeroSelector()" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1.5 text-xs">
+              <option value="games">Sort: Most Played</option>
+              <option value="wr">Sort: Win Rate</option>
+              <option value="name">Sort: A–Z</option>
+            </select>
+            <select id="hero-mobile-select" onchange="selectHero(this.value)" class="sm:hidden bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1.5 text-xs"></select>
+          </div>
+        </div>
+
+        <div id="hero-grid" class="hidden sm:grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2 max-h-56 overflow-y-auto pr-1"></div>
+      </div>
+
+      <!-- Selected Hero Header Card -->
+      <div id="hero-banner" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3"></div>
+
+      <!-- Per-Round Shop Selector & Organized Searchable Item Explorer -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="hero-round-title" class="text-sm font-semibold">Shop Items by Round</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Scrollable &amp; searchable full item breakdown — hierarchically shrunk WPA: (Hero × Diff × Round) → (Act) → (Hero) → (Global).</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="relative">
+              <input id="hero-shop-search" type="text" oninput="setHeroShopSearch(this.value)" placeholder="Search items, scrolls, LTOs…" class="bg-[var(--background)] border border-[var(--border)] rounded-lg pl-2.5 pr-7 py-1.5 text-xs w-52 sm:w-60" />
+              <button id="hero-shop-search-clear" onclick="setHeroShopSearch('')" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-bold cursor-pointer" title="Clear search">×</button>
+            </div>
+            <select id="hero-shop-sort" onchange="setShopRankBy(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1.5 text-xs">
+              <option value="wpa">Sort: WPA %</option>
+              <option value="w1k">Sort: WPA / 1k Gold</option>
+              <option value="wd">Sort: Win Diff (ΔWR)</option>
+              <option value="br">Sort: Buy %</option>
+              <option value="o">Sort: Times Offered</option>
+              <option value="cost_asc">Sort: Cost (Low → High)</option>
+              <option value="cost_desc">Sort: Cost (High → Low)</option>
+              <option value="name">Sort: Name (A–Z)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Round Pill Strip -->
+        <div id="round-pills" class="flex items-center gap-1.5 overflow-x-auto tab-scroll pb-1"></div>
+
+        <!-- Category Tabs + Quick Filters -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)] text-xs">
+          <div id="hero-shop-cat-tabs" class="flex items-center gap-1.5 overflow-x-auto tab-scroll pb-0.5"></div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+              <button data-shfilter="all" onclick="setHeroShopFilter('all')" class="shfilter-btn px-2 py-1 cursor-pointer">All</button>
+              <button data-shfilter="pos" onclick="setHeroShopFilter('pos')" class="shfilter-btn px-2 py-1 cursor-pointer">Positive +</button>
+              <button data-shfilter="neg" onclick="setHeroShopFilter('neg')" class="shfilter-btn px-2 py-1 cursor-pointer">Traps −</button>
+              <button data-shfilter="ant" onclick="setHeroShopFilter('ant')" class="shfilter-btn px-2 py-1 cursor-pointer">Antiques</button>
+            </div>
+            <button id="hero-shop-min-btn" onclick="toggleHeroShopMinOffers()" class="px-2 py-1 rounded-lg border border-[var(--border)] cursor-pointer transition" title="Hide items offered fewer than 10 times">≥10 Offers</button>
+          </div>
+        </div>
+
+        <!-- Scrollable Shop Category Panels -->
+        <div id="hero-shop-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div id="hero-panel-cards" class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-semibold">Shop Item Cards (Full Items)</span>
+                <span id="hero-count-cards" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+              </div>
+              <button id="hero-exp-cards" onclick="toggleHeroShopExpand('cards')" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer shrink-0">Expand</button>
+            </div>
+            <div id="hero-shop-cards" class="overflow-y-auto overflow-x-auto item-scroll max-h-[380px] pr-1"></div>
+          </div>
+
+          <div id="hero-panel-scrolls" class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-semibold">Enchantment Scrolls</span>
+                <span id="hero-count-scrolls" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+              </div>
+              <button id="hero-exp-scrolls" onclick="toggleHeroShopExpand('scrolls')" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer shrink-0">Expand</button>
+            </div>
+            <div id="hero-shop-scrolls" class="overflow-y-auto overflow-x-auto item-scroll max-h-[380px] pr-1"></div>
+          </div>
+
+          <div id="hero-panel-ltos" class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-semibold">Limited-Time Offers (20% Off)</span>
+                <span id="hero-count-ltos" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+              </div>
+              <button id="hero-exp-ltos" onclick="toggleHeroShopExpand('ltos')" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer shrink-0">Expand</button>
+            </div>
+            <div id="hero-shop-ltos" class="overflow-y-auto overflow-x-auto item-scroll max-h-[380px] pr-1"></div>
+          </div>
+
+          <div id="hero-panel-comps" class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="font-semibold">Standalone Components</span>
+                <span id="hero-count-comps" class="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+              </div>
+              <button id="hero-exp-comps" onclick="toggleHeroShopExpand('comps')" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer shrink-0">Expand</button>
+            </div>
+            <div id="hero-shop-comps" class="overflow-y-auto overflow-x-auto item-scroll max-h-[380px] pr-1"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hero Souvenirs & Augments (Scrollable & Searchable) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <h2 class="text-sm font-semibold">Souvenirs</h2>
+              <span id="hero-souv-count" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+            </div>
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden text-xs shrink-0">
+              <button id="souv-dp-btn" onclick="setSouvTab('dp')" class="px-2 py-1 cursor-pointer">R0 DoorPrize</button>
+              <button id="souv-sd-btn" onclick="setSouvTab('sd')" class="px-2 py-1 cursor-pointer">Mid-Run Dealer</button>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="hero-souv-search" type="text" oninput="setHeroSouvSearch(this.value)" placeholder="Search souvenirs…" class="flex-1 min-w-[140px] bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1 text-xs" />
+            <select id="hero-souv-sort" onchange="setHeroSouvSort(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs">
+              <option value="wpa">Sort: WPA</option>
+              <option value="wd">Sort: Win Diff (ΔWR)</option>
+              <option value="pr">Sort: Taken %</option>
+              <option value="o">Sort: Given</option>
+              <option value="name">Sort: A–Z</option>
+            </select>
+          </div>
+          <div id="hero-souvenirs-list" class="overflow-y-auto overflow-x-auto item-scroll max-h-[360px] pr-1"></div>
+        </div>
+
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <h2 class="text-sm font-semibold">Augments (All Sources)</h2>
+              <span id="hero-aug-count" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] font-mono text-[11px] text-[var(--muted-foreground)]"></span>
+            </div>
+            <span class="text-xs text-[var(--muted-foreground)] shrink-0">Components, LTOs &amp; Scrolls</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="hero-aug-search" type="text" oninput="setHeroAugSearch(this.value)" placeholder="Search augments…" class="flex-1 min-w-[140px] bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1 text-xs" />
+            <select id="hero-aug-sort" onchange="setHeroAugSort(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs">
+              <option value="wpa">Sort: WPA</option>
+              <option value="wd">Sort: Win Diff (ΔWR)</option>
+              <option value="br">Sort: Buy %</option>
+              <option value="o">Sort: Given</option>
+              <option value="name">Sort: A–Z</option>
+            </select>
+          </div>
+          <div id="hero-augments-list" class="overflow-y-auto overflow-x-auto item-scroll max-h-[360px] pr-1"></div>
+        </div>
+      </div>
+
+      <!-- Per-Hero Interactive NPC Options: Win Difference & WPA -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="hero-npc-title" class="text-sm font-semibold">Interactive NPC Options — Win Difference &amp; WPA</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Compare every NPC choice for this hero: times given, % taken, Win Rate when taken, raw Win Diff (ΔWR = WR Taken − WR Not Taken), and confounder-adjusted WPA.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+              <button id="hero-npc-mode-by" onclick="setHeroNpcMode('by')" class="px-2.5 py-1 cursor-pointer">By NPC</button>
+              <button id="hero-npc-mode-all" onclick="setHeroNpcMode('all')" class="px-2.5 py-1 cursor-pointer">All NPCs</button>
+            </div>
+            <select id="hero-npc-sort" onchange="setHeroNpcSort(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs">
+              <option value="wpa">Sort: WPA</option>
+              <option value="wd">Sort: Win Diff (ΔWR)</option>
+              <option value="pr">Sort: % Taken</option>
+              <option value="o">Sort: Times Given</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="hero-npc-by-wrap" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div id="hero-npc-grid" class="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[420px] overflow-y-auto pr-1 content-start"></div>
+          <div class="lg:col-span-7 bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2.5">
+            <div id="hero-npc-detail-header" class="flex items-center justify-between gap-2 text-xs border-b border-[var(--border)] pb-2"></div>
+            <div id="hero-npc-detail-table" class="overflow-x-auto max-h-[340px] overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+
+        <div id="hero-npc-all-wrap" class="hidden space-y-3">
+          <div id="hero-npc-all-list" class="space-y-3"></div>
+        </div>
+      </div>
+
+      <!-- Tracked Hero Abilities (Damage Dealt, Healing, Casts & Skill Max Order) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="hero-abilities-title" class="text-sm font-semibold">Tracked Hero Abilities (Damage, Healing, Casts &amp; Skill Max Order)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Measured from <code class="font-mono">abilities_after_offer_json</code>, <code class="font-mono">combat_events</code> casts &amp; heals, and <code class="font-mono">round_damage_profiles</code>.</p>
+          </div>
+          <span class="text-xs text-[var(--muted-foreground)]">Maxed ~R# = avg round reaching Level 4</span>
+        </div>
+        <div id="hero-first-max-box" class="space-y-1.5"></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse min-w-[740px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                <th class="py-1.5 pr-3 font-medium">Ability / Source</th>
+                <th class="py-1.5 px-2 font-medium">Type</th>
+                <th class="py-1.5 px-2 font-medium text-right">Dmg / Game</th>
+                <th class="py-1.5 px-3 font-medium w-36">Damage Share</th>
+                <th class="py-1.5 px-2 font-medium text-right">Heal / Game</th>
+                <th class="py-1.5 px-2 font-medium text-right">Casts / Game</th>
+                <th class="py-1.5 px-2 font-medium text-right">Mean / Max Hit</th>
+                <th class="py-1.5 pl-2 font-medium text-right">Avg Max Lvl</th>
+              </tr>
+            </thead>
+            <tbody id="hero-abilities-body" class="divide-y divide-[var(--card-border)]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Hero Deaths & Avg Damage by Round (R1–R16) -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="hero-round-deaths-title" class="text-sm font-semibold">Hero Deaths &amp; Avg Damage by Round (R1–R16)</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Exact deaths per hero on each round (Active Combat vs. Roshan Chase), average death time, and per-round damage taken/dealt.</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--warning)"></span>Combat</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--error)"></span>Roshan Chase</span>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs border-collapse min-w-[660px]">
+            <thead>
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                <th class="py-1.5 pr-3 font-medium">Round &amp; Rooms</th>
+                <th class="py-1.5 px-2 font-medium text-right">Runs Reached</th>
+                <th class="py-1.5 px-3 font-medium w-48">Avg Deaths / Round</th>
+                <th class="py-1.5 px-2 font-medium text-right">Avg Death Time</th>
+                <th class="py-1.5 px-2 font-medium text-right">Avg Dmg Taken</th>
+                <th class="py-1.5 pl-2 font-medium text-right">Avg Dmg Dealt</th>
+              </tr>
+            </thead>
+            <tbody id="hero-round-deaths-body" class="divide-y divide-[var(--card-border)]"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Hero Round-by-Round Power Curve + Official Item Pool -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-7 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold">Round-by-Round Power Curve (Wins vs. Losses)</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Target benchmarks to stay ahead of Cogliacci scaling.</p>
+            </div>
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden text-xs">
+              <button id="curve-nw-btn" onclick="setCurveMetric('nw')" class="px-2.5 py-1 cursor-pointer">Net Worth</button>
+              <button id="curve-hp-btn" onclick="setCurveMetric('hp')" class="px-2.5 py-1 cursor-pointer">Max HP</button>
+              <button id="curve-d-btn" onclick="setCurveMetric('d')" class="px-2.5 py-1 cursor-pointer">Deaths / Round</button>
+            </div>
+          </div>
+          <div id="hero-curve-svg" class="w-full overflow-x-auto"></div>
+        </div>
+
+        <div class="lg:col-span-5 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div>
+            <h2 class="text-sm font-semibold">Official Valve Shop Pool</h2>
+            <p class="text-xs text-[var(--muted-foreground)]">Exact hero pool from <code class="font-mono">dark_carnival_game_mode_item_pool.vdata</code>.</p>
+          </div>
+          <div id="hero-pool-box" class="space-y-3 text-xs"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 3: SHOP DECISION SIMULATOR ==================== -->
+    <section id="page-sim" class="hidden space-y-5">
+      <!-- Simulator Run Context Controls -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="sim-hero-portrait" class="shrink-0"></div>
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold">Live Shop Decision Simulator (WPA + Valve-Weighted Monte Carlo EV)</h2>
+              <p id="sim-sub" class="text-xs text-[var(--muted-foreground)]">Configure your run state and offered shop cards to compare BUY, REROLL, PIN, or SAVE.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <button onclick="simDealRealisticShop(false)" class="px-3 py-1.5 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold cursor-pointer hover:opacity-90 transition">
+              Deal Realistic Shop
+            </button>
+            <button onclick="simExecuteReroll()" class="px-3 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--warning)] text-[var(--foreground)] font-medium cursor-pointer hover:bg-[var(--secondary)] transition">
+              Simulate Reroll
+            </button>
+            <button onclick="simClearShop()" class="px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer hover:text-[var(--foreground)] transition">
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <!-- Hero, Round, Gold, Reroll, Slots Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 text-xs">
+          <div class="lg:col-span-3 space-y-1">
+            <label for="sim-hero-select" class="text-[var(--muted-foreground)] font-medium block">Hero</label>
+            <select id="sim-hero-select" onchange="simSetHero(this.value)" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs"></select>
+          </div>
+
+          <div class="lg:col-span-3 space-y-1">
+            <div class="flex items-center justify-between">
+              <label for="sim-gold-input" class="text-[var(--muted-foreground)] font-medium">Current Gold</label>
+              <div class="flex items-center gap-1">
+                <button onclick="simSetGold(1500)" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] hover:border-[var(--border)] font-mono cursor-pointer">1.5k</button>
+                <button onclick="simSetGold(3000)" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] hover:border-[var(--border)] font-mono cursor-pointer">3k</button>
+                <button onclick="simSetGold(5000)" class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--card-border)] hover:border-[var(--border)] font-mono cursor-pointer">5k</button>
+              </div>
+            </div>
+            <input id="sim-gold-input" type="number" min="0" max="50000" step="100" oninput="simUpdateParams()" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs font-mono" />
+          </div>
+
+          <div class="lg:col-span-2 space-y-1">
+            <label for="sim-reroll-input" class="text-[var(--muted-foreground)] font-medium block">Reroll Cost (g)</label>
+            <input id="sim-reroll-input" type="number" min="0" max="5000" step="50" oninput="simUpdateParams()" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs font-mono" />
+          </div>
+
+          <div class="lg:col-span-2 space-y-1">
+            <label for="sim-free-rerolls" class="text-[var(--muted-foreground)] font-medium block">Free Rerolls</label>
+            <select id="sim-free-rerolls" onchange="simUpdateParams()" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs font-mono">
+              <option value="0">0 Free</option>
+              <option value="1">1 Free</option>
+              <option value="2">2 Free</option>
+            </select>
+          </div>
+
+          <div class="lg:col-span-2 space-y-1">
+            <label for="sim-cols-select" class="text-[var(--muted-foreground)] font-medium block">Shop Columns</label>
+            <select id="sim-cols-select" onchange="simSetCols(Number(this.value))" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs font-mono">
+              <option value="3">3 Columns (Base)</option>
+              <option value="4">4 Columns (+1 Cog)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Upcoming Round Selector Pills -->
+        <div class="flex items-center gap-2 pt-1 border-t border-[var(--card-border)]">
+          <span class="text-xs font-medium text-[var(--muted-foreground)] shrink-0">Upcoming Round:</span>
+          <div id="sim-round-pills" class="flex items-center gap-1.5 overflow-x-auto tab-scroll pb-0.5 flex-1"></div>
+        </div>
+
+        <!-- Owned Items / Components (Credits Gold + 12x Upgrade Weight!) -->
+        <div class="pt-2 border-t border-[var(--card-border)] space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[var(--muted-foreground)]">
+              <strong class="text-[var(--foreground)]">Owned Items &amp; Components</strong> — auto-credits component gold &amp; activates Valve's <strong class="text-[var(--warning)]">12× upgrade weight</strong> in reroll EV:
+            </span>
+            <div class="flex items-center gap-1.5">
+              <select id="sim-owned-picker" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2 py-1 text-xs max-w-[220px]"></select>
+              <button onclick="simAddOwned()" class="px-2.5 py-1 rounded-lg bg-[var(--secondary)] border border-[var(--border)] font-medium cursor-pointer hover:border-[var(--primary)]">+ Add</button>
+              <button onclick="simClearOwned()" class="px-2 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer">Reset</button>
+            </div>
+          </div>
+          <div id="sim-owned-chips" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Main Simulator Split: Left = Interactive Shop Board | Right = Verdict + Monte Carlo EV -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <!-- Left 7 cols: Active Shop Board -->
+        <div class="lg:col-span-7 space-y-4">
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold">Shop Item Cards (Columns)</h3>
+                <p class="text-xs text-[var(--muted-foreground)]">Select what rolled in your shop, toggle 20% discount, or click Buy to simulate purchasing.</p>
+              </div>
+              <span id="sim-seen-badge" class="text-xs text-[var(--muted-foreground)] font-mono"></span>
+            </div>
+            <div id="sim-cards-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+          </div>
+
+          <!-- Extra Shop Slots: LTO + Enchantment Scroll + Standalone Component -->
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <h3 class="text-sm font-semibold">Bonus Shop Slots (LTO, Enchantment Scroll &amp; Component)</h3>
+            <div id="sim-bonus-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+          </div>
+        </div>
+
+        <!-- Right 5 cols: Verdict + Monte Carlo Reroll EV + Pinning Check -->
+        <div class="lg:col-span-5 space-y-4">
+          <div id="sim-verdict-card" class="bg-[var(--card)] border-2 border-[var(--primary)] rounded-xl p-4 space-y-3"></div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-semibold">Monte Carlo Reroll EV (1,500 Draws)</h3>
+                <p class="text-xs text-[var(--muted-foreground)]">Weighted by Valve's exact hero pool, 12× component upgrade, 0.5× seen &amp; 0.05× skipped penalties.</p>
+              </div>
+              <button onclick="renderSimEvaluation()" class="px-2 py-1 rounded bg-[var(--background)] border border-[var(--border)] text-xs cursor-pointer hover:border-[var(--primary)]">Re-run</button>
+            </div>
+            <div id="sim-mc-box" class="space-y-3"></div>
+          </div>
+
+          <div id="sim-pin-card" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2"></div>
+
+          <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-2">
+            <h3 class="text-sm font-semibold">All Current Shop Offers Ranked</h3>
+            <div id="sim-ranked-list" class="space-y-1.5"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 4: UPGRADE PLANNER (1–80 POINTS) ==================== -->
+    <section id="page-upgrades" class="hidden space-y-5">
+      <!-- Planner Controls + Budget Slider -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="upg-hero-portrait" class="shrink-0"></div>
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold">Cog Upgrade WPA &amp; Optimal Build Planner (1–80 Points)</h2>
+              <p id="upg-sub" class="text-xs text-[var(--muted-foreground)]">Confounder-adjusted match-level WPA + exact Multiple-Choice Knapsack DP across all 8 blessing tracks.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+              <button id="upg-mode-plan" onclick="upgSetMode('plan')" class="px-3 py-1.5 font-medium cursor-pointer">Optimal Planner</button>
+              <button id="upg-mode-compare" onclick="upgSetMode('compare')" class="px-3 py-1.5 font-medium cursor-pointer">Compare My Build</button>
+            </div>
+            <select id="upg-hero-select" onchange="upgSetHero(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs"></select>
+            <button id="upg-reset-pins" onclick="upgResetPins()" class="hidden px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--warning)] text-[var(--warning)] font-medium cursor-pointer hover:bg-[var(--secondary)]">Clear Pins</button>
+            <button id="upg-copy-opt" onclick="upgCopyOptimalToMine()" class="hidden px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] cursor-pointer hover:border-[var(--primary)]">Load Optimal</button>
+            <button id="upg-clear-mine" onclick="upgClearMine()" class="hidden px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] cursor-pointer hover:text-[var(--foreground)]">Reset Build</button>
+          </div>
+        </div>
+
+        <!-- Budget Slider Strip (Planner mode) / My Build Summary Bar (Compare mode) -->
+        <div id="upg-slider-wrap" class="bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold">Upgrade Point Budget:</span>
+              <button onclick="upgStepBudget(-1)" class="w-6 h-6 rounded bg-[var(--card)] border border-[var(--border)] font-mono font-bold cursor-pointer hover:border-[var(--primary)]">−</button>
+              <input id="upg-budget-num" type="number" min="1" max="80" value="40" oninput="upgSetBudget(this.value)" class="w-16 text-center bg-[var(--card)] border border-[var(--border)] rounded-md px-1.5 py-0.5 text-sm font-mono font-bold" />
+              <button onclick="upgStepBudget(1)" class="w-6 h-6 rounded bg-[var(--card)] border border-[var(--border)] font-mono font-bold cursor-pointer hover:border-[var(--primary)]">+</button>
+              <span class="text-[var(--muted-foreground)] font-mono">/ 80 max</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1 font-mono">
+              <button onclick="upgSetBudget(10)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">10</button>
+              <button onclick="upgSetBudget(20)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">20</button>
+              <button onclick="upgSetBudget(30)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">30</button>
+              <button onclick="upgSetBudget(40)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">40</button>
+              <button onclick="upgSetBudget(50)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">50</button>
+              <button onclick="upgSetBudget(60)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">60</button>
+              <button onclick="upgSetBudget(70)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] hover:border-[var(--primary)] cursor-pointer">70</button>
+              <button onclick="upgSetBudget(80)" class="upg-qbtn px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--warning)] text-[var(--warning)] font-semibold hover:bg-[var(--secondary)] cursor-pointer">80 Max</button>
+            </div>
+          </div>
+          <input id="upg-budget-slider" type="range" min="1" max="80" value="40" oninput="upgSetBudget(this.value)" class="w-full accent-[var(--primary)] cursor-pointer" />
+          <div class="flex justify-between text-[11px] font-mono text-[var(--muted-foreground)] px-0.5">
+            <span>1</span><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span><span>70</span><span>80</span>
+          </div>
+        </div>
+
+        <div id="upg-compare-banner" class="hidden bg-[var(--background)] border border-[var(--border)] rounded-lg p-3 text-xs space-y-1.5"></div>
+
+        <!-- KPI Strip for Current Selection -->
+        <div id="upg-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      </div>
+
+      <!-- Interactive 8-Track Blessing Board -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 id="upg-board-title" class="text-sm font-semibold">Optimal 8-Track Blessing Board</h3>
+            <p id="upg-board-hint" class="text-xs text-[var(--muted-foreground)]">Hover any node for Valve's exact stats &amp; WPA. Click any node to pin it as a minimum requirement (re-optimizing remaining points automatically).</p>
+          </div>
+          <div id="upg-board-legend" class="flex flex-wrap items-center gap-3 text-xs text-[var(--muted-foreground)]"></div>
+        </div>
+        <div id="upg-board-grid" class="space-y-2.5 overflow-x-auto pb-1"></div>
+      </div>
+
+      <!-- Progression Curve (1..80) + Next Milestones | Track Tier WPA Table -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold">WPA Curve Across All Point Budgets (1–80)</h3>
+              <p class="text-xs text-[var(--muted-foreground)]">Optimal build vs. empirical average player at the same point budget. Click chart to jump budget.</p>
+            </div>
+          </div>
+          <div id="upg-curve-svg" class="w-full overflow-x-auto"></div>
+          <div class="pt-2 border-t border-[var(--card-border)] space-y-1.5">
+            <div class="text-xs font-semibold">Next High-Value Breakpoints Above Current Budget</div>
+            <div id="upg-milestones-list" class="space-y-1"></div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+          <div>
+            <h3 id="upg-tier-title" class="text-sm font-semibold">Track Tier Relative WPA Breakdown (vs. Avg Point Spend)</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Controls for total points spent, difficulty, all 4 heroes, teammates' upgrades, event level, rank &amp; party size. Negative capstone values = high opportunity cost vs. spending 6 pts elsewhere.</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse min-w-[540px]">
+              <thead>
+                <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                  <th class="py-1.5 pr-2 font-medium">Track</th>
+                  <th class="py-1.5 px-1.5 font-medium text-right">Avg Pts</th>
+                  <th class="py-1.5 px-1.5 font-medium text-right">1–3 (3p)</th>
+                  <th class="py-1.5 px-1.5 font-medium text-right">K4 (3p)</th>
+                  <th class="py-1.5 px-1.5 font-medium text-right">5–7</th>
+                  <th class="py-1.5 px-1.5 font-medium text-right">K8 (6p)</th>
+                  <th class="py-1.5 pl-1.5 font-medium text-right">Full (±SE)</th>
+                  <th id="upg-tier-hero-th" class="hidden py-1.5 pl-1.5 font-medium text-right">Hero Δ/10p</th>
+                </tr>
+              </thead>
+              <tbody id="upg-tier-body" class="divide-y divide-[var(--card-border)]"></tbody>
+            </table>
+          </div>
+          <div id="upg-pts-wr-box" class="pt-2 border-t border-[var(--card-border)] space-y-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Complete 1–80 Optimal Build Lookup Table -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 id="upg-table-title" class="text-sm font-semibold">Complete Optimal Allocation Schedule (Every Point Budget 1–80)</h3>
+            <p class="text-xs text-[var(--muted-foreground)]">Click any row to load that exact budget onto the board above. Updates live for Hero, Difficulty, and Pinned Tracks.</p>
+          </div>
+          <div class="flex items-center gap-2 text-xs">
+            <input id="upg-table-filter" type="text" oninput="renderUpgradesTable()" placeholder="Filter budget or track…" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1 text-xs w-44" />
+            <button id="upg-table-toggle" onclick="upgToggleTableExpand()" class="px-2.5 py-1 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">Show All 80 Rows</button>
+          </div>
+        </div>
+        <div id="upg-schedule-wrap" class="overflow-x-auto overflow-y-auto item-scroll max-h-[420px]">
+          <table class="w-full text-xs border-collapse min-w-[760px]">
+            <thead class="sticky top-0 bg-[var(--card)] z-10">
+              <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                <th class="py-1.5 pr-2 font-medium w-14">Pts</th>
+                <th class="py-1.5 px-2 font-medium text-right w-24">vs Avg Build</th>
+                <th class="py-1.5 px-2 font-medium text-right w-24">Total vs 0p</th>
+                <th class="py-1.5 px-2 font-medium">Optimal Track Depths (Click Row to Inspect)</th>
+                <th class="py-1.5 pl-2 font-medium">Changes vs. Prev Pt</th>
+              </tr>
+            </thead>
+            <tbody id="upg-schedule-body" class="divide-y divide-[var(--card-border)]"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PAGE 5: ITEMS & ANTIQUES ==================== -->
+    <section id="page-items" class="hidden space-y-5">
+      <!-- Top Controls, Mode Switcher & Filters -->
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div id="items-header-icon" class="w-10 h-10 rounded-lg bg-[var(--background)] border border-[var(--border)] flex items-center justify-center shrink-0"></div>
+            <div class="min-w-0">
+              <h2 class="text-sm font-semibold">Items, Costs &amp; Antique Crafting Guide</h2>
+              <p id="items-sub" class="text-xs text-[var(--muted-foreground)]">Complete Midway of Madness item catalog with exact Source 2 gold costs, multi-level build trees &amp; interactive owned-component calculator.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="inline-flex rounded-lg border border-[var(--border)] overflow-hidden">
+              <button id="items-tab-antiques" onclick="itemsSetTab('antiques')" class="px-3 py-1.5 font-medium cursor-pointer">Antique Build Guide</button>
+              <button id="items-tab-all" onclick="itemsSetTab('all')" class="px-3 py-1.5 font-medium cursor-pointer">All Items &amp; Costs</button>
+            </div>
+            <button id="items-prices-toggle" onclick="itemsToggleFixedPrices()" class="px-2.5 py-1.5 rounded-lg bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer transition">
+              Shop Fixed Prices
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Shop Fixed Prices Strip (Scrolls, Affix Add-ons, Socket Tools, Lives, Tomes) -->
+        <div id="items-fixed-prices" class="hidden bg-[var(--background)] border border-[var(--card-border)] rounded-lg p-3 space-y-2 text-xs"></div>
+
+        <!-- Antique Mechanics Banner (shown in Antique Build Guide tab) -->
+        <div id="items-antique-rules" class="bg-[var(--background)] border border-[var(--warning)]/40 rounded-lg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"></div>
+
+        <!-- Search, Hero Filter & Sort Row -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="relative flex-1 min-w-[200px]">
+            <input id="items-search" type="text" oninput="itemsSetSearch(this.value)" placeholder="Search item, antique, component, or alias (e.g. Vambrace, Reaver, BKB, Trident)…" class="w-full bg-[var(--background)] border border-[var(--border)] rounded-lg pl-2.5 pr-7 py-1.5 text-xs" />
+            <button id="items-search-clear" onclick="itemsSetSearch('')" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)] hover:text-[var(--foreground)] font-bold cursor-pointer" title="Clear search">×</button>
+          </div>
+          <select id="items-hero-select" onchange="itemsSetHero(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs max-w-[240px]"></select>
+          <select id="items-sort-select" onchange="itemsSetSort(this.value)" class="bg-[var(--background)] border border-[var(--border)] rounded-lg px-2.5 py-1.5 text-xs">
+            <option value="cost_desc">Sort: Cost (High → Low)</option>
+            <option value="cost_asc">Sort: Cost (Low → High)</option>
+            <option value="name">Sort: Name (A–Z)</option>
+            <option value="wpa">Sort: WPA %</option>
+            <option value="heroes">Sort: Most Heroes</option>
+            <option value="ants">Sort: Antiques Built</option>
+          </select>
+        </div>
+
+        <!-- Category Filter Pills (shown in All Items & Costs tab) -->
+        <div id="items-cat-row" class="hidden flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--card-border)] text-xs">
+          <div id="items-cat-pills" class="flex items-center gap-1.5 overflow-x-auto tab-scroll pb-0.5"></div>
+          <span id="items-match-count" class="text-[var(--muted-foreground)] font-mono shrink-0"></span>
+        </div>
+      </div>
+
+      <!-- Main Master-Detail Workspace: Left = Antiques Grid / All Items Table | Right = Sticky Build Tree & Calculator -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <div class="lg:col-span-7 space-y-3">
+          <div id="items-antiques-wrap" class="space-y-2.5"></div>
+
+          <div id="items-all-wrap" class="hidden bg-[var(--card)] border border-[var(--border)] rounded-xl p-3 space-y-2">
+            <div class="overflow-x-auto overflow-y-auto item-scroll max-h-[760px]">
+              <table class="w-full text-xs border-collapse min-w-[640px]">
+                <thead class="sticky top-0 z-10 bg-[var(--card)]">
+                  <tr class="border-b border-[var(--border)] text-[var(--muted-foreground)] text-left">
+                    <th class="py-1.5 pr-2 font-medium">Item</th>
+                    <th class="py-1.5 px-2 font-medium text-right">Cost</th>
+                    <th class="py-1.5 px-2 font-medium">Recipe / Components</th>
+                    <th class="py-1.5 px-2 font-medium">Builds Into</th>
+                    <th class="py-1.5 pl-2 font-medium text-right">WPA</th>
+                  </tr>
+                </thead>
+                <tbody id="items-table-body" class="divide-y divide-[var(--card-border)]"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="items-inspector-wrap" class="lg:col-span-5 lg:sticky lg:top-[116px] space-y-3">
+          <div id="items-inspector-card" class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-4"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  /*__DATA_BLOCK__*/
+  <script>
+/*__APP_JS__*/
+/*__SIMULATOR_JS__*/
+/*__ITEMS_JS__*/
+/*__UPGRADES_JS__*/
+  </script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+# Local data, replays, and generated outputs
+replays/
+output/
+data/vpk/
+data/icons_cache/
+data/icon_atlas.json
+*.dem
+*.dem.bz2
+*.dem.zst
+*.dem.gz
+*.duckdb
+*.duckdb.wal
+
+# Java / Gradle build artifacts
+build/
+.gradle/
+parser/build/
+parser/.gradle/
+*.class
+*.jar
+!parser/gradle/wrapper/gradle-wrapper.jar
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local environment
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+._*
+.AppleDouble
+.vscode/
+.idea/
+*.swp
+*.swo
