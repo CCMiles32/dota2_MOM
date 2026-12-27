@@ -2,6 +2,44 @@
 
 An end-to-end replay collection, Source 2 `.dem` parsing, DuckDB/Parquet analytics, and statistical modeling pipeline for Dota 2's **Midway of Madness** (`DarkCarnival` / `game_mode = 19`) event mode.
 
+- **Live 5-Page Dashboard:** https://ccmiles32.github.io/dota2_MOM/ *(52,468 matches · lazy-loaded difficulty slices)*
+- **Precomputed Downloads (Offline Dashboard + WPA Tables):** [GitHub Releases (`v1.0.0`)](https://github.com/CCMiles32/dota2_MOM/releases/tag/v1.0.0)
+- **Full 18 GB Parquet Warehouse (52,468 Matches / 2.22B Combat Events):** [Hugging Face Datasets (`CCMiles32/dota2-midway-of-madness`)](https://huggingface.co/datasets/CCMiles32/dota2-midway-of-madness)
+
+## Quickstart With Prebuilt Data (No Replay Collection Needed)
+
+- **Explore the dashboard right now:** Open https://ccmiles32.github.io/dota2_MOM/ in your browser, or download standalone `dashboard.html` (11 MB) from [Release `v1.0.0`](https://github.com/CCMiles32/dota2_MOM/releases/tag/v1.0.0).
+- **Run the Shop Decision Simulator immediately:** Download `wpa_tables.tar.gz` (4 MB) from [Release `v1.0.0`](https://github.com/CCMiles32/dota2_MOM/releases/tag/v1.0.0) and unpack into `output/`:
+  ```bash
+  mkdir -p output
+  tar -xzf wpa_tables.tar.gz -C output
+  python3 analysis/shop_simulator.py --interactive
+  ```
+- **Re-run all WPA models, Blessing DP, or `--backtest` on all 52,468 matches (~865 MB core tables):**
+  ```bash
+  pip install huggingface_hub
+  hf download CCMiles32/dota2-midway-of-madness \
+    --repo-type dataset --local-dir output \
+    --include "parquet/batch_*/matches.parquet" \
+    --include "parquet/batch_*/players.parquet" \
+    --include "parquet/batch_*/rounds.parquet" \
+    --include "parquet/batch_*/player_round_states.parquet" \
+    --include "parquet/batch_*/shop_offers.parquet" \
+    --include "parquet/batch_*/purchases.parquet" \
+    --include "parquet/batch_*/event_npc_offers.parquet" \
+    --include "parquet/batch_*/opendota_players.parquet"
+  python3 -c 'from pathlib import Path; from pipeline.run_batch import write_views_sql; write_views_sql(Path("output"))'
+  python3 analysis/shop_wpa.py --data-dir output
+  python3 analysis/blessing_wpa.py --data-dir output
+  ```
+- **Query directly with DuckDB (zero local download):**
+  ```sql
+  SELECT difficulty, count(*) AS matches, round(100.0 * avg(CASE WHEN radiant_win THEN 1 ELSE 0 END), 2) AS wr_pct
+  FROM 'hf://datasets/CCMiles32/dota2-midway-of-madness/parquet/batch_*/matches.parquet'
+  GROUP BY 1 ORDER BY 1;
+  ```
+  *(To pull the full 18 GB warehouse including `round_damage_profiles`, `hero_positions`, and `combat_events`, omit the `--include` flags above.)*
+
 ## What It Includes
 
 - **High-Throughput Replay Collector (`pipeline/daily_collector.py`)** — Quota-aware OpenDota discovery (`sweep` -> gap backfill -> historical `backfill`) with concurrent Valve CDN downloads, live terminal telemetry (`rich`), and rolling Parquet commits.
@@ -201,7 +239,7 @@ python3 analysis/fetch_icons.py
 python3 analysis/build_dashboard.py --data-json output/dashboard_data.json --out-html output/dashboard.html
 ```
 
-Open `output/dashboard.html` in any browser. Pass `--split-slices` to `export_dashboard_data.py` to emit lazy-loaded per-slice JSONs for static web hosting, or `--build-num <patch>` to isolate a single Valve balance patch.
+Open `output/dashboard.html` in any browser. Pass `--split-slices-dir docs/slices` to `build_dashboard.py` to emit a lightweight (~2.3 MB) `index.html` with lazy-loaded per-slice JSONs for static web hosting (like GitHub Pages), or `--build-num <patch>` to `export_dashboard_data.py` to isolate a single Valve balance patch.
 
 ### 7. Run Automated Tests
 

@@ -173,7 +173,8 @@
   async function selectDifficulty(dkey) {
     if (!DATA.slices[dkey] && DATA.slices_dir) {
       try {
-        const resp = await fetch(`${DATA.slices_dir}/${encodeURIComponent(dkey)}.json`);
+        const safeKey = String(dkey).replace(/\+/g, '_plus');
+        const resp = await fetch(`${DATA.slices_dir}/${encodeURIComponent(safeKey)}.json`);
         if (resp.ok) DATA.slices[dkey] = await resp.json();
       } catch (_) {
         return;

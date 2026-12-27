@@ -23,6 +23,7 @@ import argparse
 import base64
 import gzip
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -371,6 +372,12 @@ def main() -> None:
     parser.add_argument("--out-html", type=Path, default=Path("output/dashboard.html"))
     parser.add_argument("--for-artifact", action="store_true", help="Omit :root theme fallbacks when embedding inside a themed iframe.")
     parser.add_argument("--uncompressed", action="store_true", help="Embed plain JSON instead of gzip+base64 payload.")
+    parser.add_argument(
+        "--split-slices-dir",
+        type=Path,
+        default=None,
+        help="Write non-'all' packed difficulty slices as lazy-loaded JSON files in this directory (for static web hosting).",
+    )
     args = parser.parse_args()
 
     raw = json.loads(args.data_json.read_text(encoding="utf-8"))
@@ -380,15 +387,30 @@ def main() -> None:
             raw["item_catalog"] = build_item_catalog()
     atlas = json.loads(args.icon_atlas.read_text(encoding="utf-8")) if args.icon_atlas.exists() else None
     compact = pack_multi_diff_data(raw, atlas)
+    split_count = 0
+    if args.split_slices_dir is not None and len(compact.get("slices", {})) > 1:
+        args.split_slices_dir.mkdir(parents=True, exist_ok=True)
+        for skey in list(compact["slices"].keys()):
+            if skey == "all":
+                continue
+            safe_key = skey.replace("+", "_plus")
+            (args.split_slices_dir / f"{safe_key}.json").write_text(
+                json.dumps(compact["slices"].pop(skey), separators=(",", ":")),
+                encoding="utf-8",
+            )
+            split_count += 1
+        rel_dir = os.path.relpath(args.split_slices_dir.resolve(), args.out_html.resolve().parent)
+        compact["slices_dir"] = rel_dir.replace("\\", "/")
     html = render_dashboard_html(compact, for_artifact=args.for_artifact, compress=not args.uncompressed)
 
     args.out_html.parent.mkdir(parents=True, exist_ok=True)
     args.out_html.write_text(html, encoding="utf-8")
     n_imgs = len(compact.get("I", []))
     mode = "plain JSON" if args.uncompressed else "gzip+base64"
+    split_note = f", +{split_count} lazy slices in {args.split_slices_dir}" if split_count else ""
     print(
         f"Built {args.out_html} ({args.out_html.stat().st_size / 1024:.1f} KB, {mode}, "
-        f"{len(compact['slices'])} difficulty slices, {n_imgs} inline icons)"
+        f"{len(compact['slices'])} inline slice(s){split_note}, {n_imgs} inline icons)"
     )
 
 
