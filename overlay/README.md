@@ -60,6 +60,11 @@ The window reads top to bottom like an in-game guide:
 - **Build path**: a row of item pictures, always in view. Items you have finished carry a tick; the numbered
   ones are what to aim for next, in order; a gold bar marks one that is on sale in the shop just read. Click a
   picture to see its parts, which of them you hold, and which are in this shop.
+- **Pick items**: the button beside BUILD PATH lists every item you could aim for with the win chance it
+  adds for you (given your hero, what you hold and what you build around), best first and coloured by size.
+  Type to find one; click to put it in your build or take it out. Your picks lead the path with a star, the
+  model fills the other places, and shop suggestions favour your picks and their parts. Each number judges
+  the item on its own, so they compare items but do not add up.
 - **You hold**: pictures of your items, then your souvenirs and augments in words. "edit" lets you add or
   remove by hand; "new run" clears everything.
 - **The gear** opens the rarely used settings: typing your gold, the labels over the shop, the read-out.

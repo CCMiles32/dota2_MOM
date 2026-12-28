@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import random
 import os
 import re
 import shutil
@@ -32,7 +33,7 @@ from icons import IconLib
 from mom_data import MomData
 from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
 from damage_value import DamageModel
-from speak import Speaker, sentence
+from speak import CHEERS, Speaker, sentence
 from state_value import StateModel
 import planner
 
@@ -47,6 +48,7 @@ PANEL, LINE, ORANGE = "#1c1f27", "#2b2f3a", "#f08a4b"
 WIDTH = 330  # the overlay's content width in pixels
 UI = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 LIST_SHOWN = 4  # other offers shown before "show all"
+PICKER_ROWS = 10  # items listed in the picker at once; typing narrows them
 MARK_SECONDS = 20
 
 WINDOWS = sys.platform == "win32"
@@ -251,7 +253,10 @@ class Overlay:
         tk.Label(row2, text="leave blank to read it from the screen", bg=PANEL, fg=MUTED, font=(UI, 8)).pack(side="left")
         self.labels_var = tk.BooleanVar(value=bool(self.cfg.get("labels", True)))
         self.speak_var = tk.BooleanVar(value=bool(self.cfg.get("speak", False)))
-        for text, var in (("Show what was read, over the shop", self.labels_var), ("Read the top pick out loud", self.speak_var)):
+        self.cheer_var = tk.BooleanVar(value=bool(self.cfg.get("cheer", False)))
+        self.root.after(self._cheer_wait(), self._cheer)
+        for text, var in (("Show what was read, over the shop", self.labels_var), ("Read the top pick out loud", self.speak_var),
+                          ("Say something encouraging now and then", self.cheer_var)):
             tk.Checkbutton(self.settings, text=text, variable=var, bg=PANEL, fg=FG, selectcolor="#22252e", activebackground=PANEL,
                            activeforeground=FG, bd=0, highlightthickness=0, font=(UI, 8), anchor="w",
                            command=self._save).pack(fill="x", padx=4)
@@ -274,8 +279,17 @@ class Overlay:
         saved = self.cfg.get("goals") or {}
         self.goals: list[tuple[str, str]] = [tuple(g) for g in saved.get("list", [])] if saved.get("hero") == self.hero_var.get() else []
         self.goal_choices: dict[str, tuple[str, str]] = {}
+        # Items you picked for the build yourself (internal names); the model fills the other places.
+        self.wanted: list[str] = [k for k in saved.get("items", []) if k in self.data.items] if saved.get("hero") == self.hero_var.get() else []
+        self.picker_open = False
+        self.picker_var = tk.StringVar()
+        self.picker_var.trace_add("write", lambda *a: self.root.after(0, self._draw_picker))
+        self.pick_btn = flat(head, "pick items ▸", self._toggle_picker, fg=FG, bg=LINE, size=8, bold=False, padx=5)
+        self.pick_btn.pack(side="right", padx=(0, 4))
+        self.tip.attach(self.pick_btn, "Choose the items you want in your build. Each shows how much win chance it adds for you.")
         self.plan = None
         self.plan_key = None
+        self.picker = tk.Frame(root, bg=PANEL)
         self.path = tk.Frame(root, bg=BG)
         self.path.pack(fill="x", padx=8, pady=(2, 0))
 
@@ -340,15 +354,27 @@ class Overlay:
     def _drag_move(self, e):
         self.root.geometry(f"+{e.x_root - self._dx}+{e.y_root - self._dy}")
 
+    @staticmethod
+    def _cheer_wait() -> int:
+        """Milliseconds until the next encouraging line: 3 to 7 minutes."""
+        return random.randint(180, 420) * 1000
+
+    def _cheer(self) -> None:
+        if self.cheer_var.get() and not self.demo:
+            self.speaker.say([random.choice(CHEERS)])
+        self.root.after(self._cheer_wait(), self._cheer)
+
     def _save(self):
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
                         augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
                         seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True,
-                        goals={"hero": self.hero_var.get(), "list": [list(g) for g in getattr(self, "goals", [])]}
+                        goals={"hero": self.hero_var.get(), "list": [list(g) for g in getattr(self, "goals", [])],
+                               "items": list(getattr(self, "wanted", []))}
                         if hasattr(self, "goals") else self.cfg.get("goals", {}),
                         labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True),
-                        speak=bool(self.speak_var.get()) if hasattr(self, "speak_var") else self.cfg.get("speak", False))
+                        speak=bool(self.speak_var.get()) if hasattr(self, "speak_var") else self.cfg.get("speak", False),
+                        cheer=bool(self.cheer_var.get()) if hasattr(self, "cheer_var") else self.cfg.get("cheer", False))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -736,15 +762,16 @@ class Overlay:
             self.plan, self.plan_key = None, None
             return None
         items = self._owned_sets()[0]
-        key = (self._hero_key(), self._difficulty(), tuple(self.goals), tuple(sorted(items)))
+        key = (self._hero_key(), self._difficulty(), tuple(self.goals), tuple(sorted(items)), tuple(self.wanted))
         if key != self.plan_key:
-            self.plan = planner.make_plan(self.model, self.data, key[0], key[1], self.goals, items, self.damage)
+            self.plan = planner.make_plan(self.model, self.data, key[0], key[1], self.goals, items, self.damage, self.wanted)
             self.plan_key = key
         return self.plan
 
     def _hero_changed(self):
         if getattr(self, "_goal_hero", None) not in (None, self.hero_var.get()):
             self.goals = []  # abilities belong to a hero
+            self.wanted = []
             self.picked = None
         self._draw_path()
 
@@ -768,6 +795,75 @@ class Overlay:
         self.picked = key
         self._draw_path()
 
+    def _want(self, key: str):
+        """Add an item to your own picks, or take it out again."""
+        if key in self.wanted:
+            self.wanted.remove(key)
+        else:
+            self.wanted.append(key)
+            self.picked = key
+        self._draw_path()
+        self._save()
+
+    def _toggle_picker(self):
+        self.picker_open = not self.picker_open
+        self.pick_btn.config(text="pick items ▾" if self.picker_open else "pick items ▸")
+        if self.picker_open:
+            self.picker.pack(fill="x", padx=8, pady=(3, 3), before=self.path)
+            self._draw_picker()
+        else:
+            self.picker.pack_forget()
+
+    def _draw_picker(self):
+        """Every item you could aim for, with the win chance it adds for you; click to put it in the build."""
+        if not self.picker_open:
+            return
+        focused = self.root.focus_get() is getattr(self, "picker_entry", None)
+        for w in self.picker.winfo_children():
+            w.destroy()
+        top = tk.Frame(self.picker, bg=PANEL)
+        top.pack(fill="x", padx=6, pady=(5, 2))
+        tk.Label(top, text="Find", bg=PANEL, fg=MUTED, font=(UI, 8)).pack(side="left")
+        self.picker_entry = entry = tk.Entry(top, textvariable=self.picker_var, width=16, bg="#22252e", fg=FG, insertbackground=FG,
+                                             bd=0, font=(UI, 9))
+        entry.pack(side="left", padx=(4, 6), ipady=2)
+        entry.bind("<Button-1>", lambda e: entry.focus_force(), add="+")
+        if focused:
+            entry.focus_force()
+            entry.icursor("end")
+        tk.Label(top, text="win chance it adds for you", bg=PANEL, fg=MUTED, font=(UI, 7)).pack(side="right")
+        values = planner.item_values(self.model, self.data, self._hero_key(), self._difficulty(), self.goals, self._owned_sets()[0])
+        typed = self.picker_var.get().strip().lower()
+        rows = [(k, g) for k, g in values if typed in self.data.item_name(k).lower()]
+        # your picks stay on top, then the best of the rest
+        rows = [r for r in rows if r[0] in self.wanted] + [r for r in rows if r[0] not in self.wanted]
+        best = max((g for _, g in values), default=1.0) or 1.0
+        for k, gain in rows[:PICKER_ROWS]:
+            on = k in self.wanted
+            colour = GREEN if gain >= 0.5 * best else FG if gain >= 0.15 * best else MUTED if gain >= 0 else RED
+            row = tk.Frame(self.picker, bg="#2a2616" if on else PANEL, cursor="hand2")
+            row.pack(fill="x", padx=6, pady=1)
+            bg = row.cget("bg")
+            pic = tk.Label(row, image=self.pics.get(k, 30), bg=bg, bd=0)
+            pic.pack(side="left")
+            name = tk.Label(row, text=("★ " if on else "") + self.data.item_name(k), bg=bg, fg=GOLD if on else FG, font=(UI, 9, "bold" if on else "normal"),
+                            anchor="w")
+            name.pack(side="left", padx=(6, 0))
+            cost = tk.Label(row, text=f"{self.data.items[k].get('c') or 0:,}", bg=bg, fg=MUTED, font=(UI, 8))
+            cost.pack(side="left", padx=(6, 0))
+            num = tk.Label(row, text=f"{gain:+.1f}", bg=bg, fg=colour, font=("Consolas", 10, "bold"), width=6, anchor="e")
+            num.pack(side="right")
+            meter = tk.Canvas(row, width=40, height=5, bg=LINE, highlightthickness=0)
+            meter.create_rectangle(0, 0, 40 * max(0.0, gain) / best, 5, fill=colour, width=0)
+            meter.pack(side="right", padx=(0, 2))
+            for w in (row, pic, name, cost, num, meter):
+                w.bind("<Button-1>", lambda e, k=k: (self._want(k), self._draw_picker()))
+            self.tip.attach(pic, self._item_tip(k))
+        more = len(rows) - PICKER_ROWS
+        note = (f"{more} more: type to find one.  " if more > 0 else "") + "Click an item to add it or take it out."
+        tk.Label(self.picker, text=note if rows else "No item by that name.", bg=PANEL, fg=MUTED, font=(UI, 7)).pack(
+            anchor="w", padx=6, pady=(1, 4))
+
     def _item_tip(self, key: str) -> str:
         rec = self.data.items.get(key, {})
         lines = [f"{self.data.item_name(key)}  ·  {rec.get('c') or 0:,} gold"] + list(rec.get("st") or [])
@@ -786,6 +882,7 @@ class Overlay:
             return
         self.goal_choices = planner.goal_choices(self.model, self.data, self._hero_key())
         self.goal_box.config(values=list(self.goal_choices))
+        self._draw_picker()  # its numbers depend on the same things as the path
         labels = {g: lab.split(": ", 1)[1] for lab, g in self.goal_choices.items()}
         plan = self.current_plan()
         if self.goals:
@@ -820,7 +917,8 @@ class Overlay:
                            highlightbackground=FG if k == self.picked else BG, cursor="hand2")
             pic.pack()
             pic.bind("<Button-1>", lambda e, k=k: self._pick(k))
-            tk.Label(cell, text=str(n), bg=BG, fg=FG if k == self.picked else MUTED, font=(UI, 7, "bold")).pack()
+            tk.Label(cell, text=f"★{n}" if k in self.wanted else str(n), bg=BG,
+                     fg=GOLD if k in self.wanted else FG if k == self.picked else MUTED, font=(UI, 7, "bold")).pack()
             self.tip.attach(pic, self._item_tip(k) + ("\nOn sale in this shop." if k in in_shop else "") + "\nClick to see its parts.")
         # ---- the picked item and its parts ----
         k, gain, extra, dmg = next(t for t in targets if t[0] == self.picked)
@@ -831,14 +929,17 @@ class Overlay:
         line.pack(fill="x", padx=6, pady=(4, 0))
         tk.Label(line, text=self.data.item_name(k), bg=PANEL, fg=FG, font=(UI, 10, "bold")).pack(side="left")
         tk.Label(line, text=f"{rec.get('c') or 0:,}", bg=PANEL, fg=GOLD, font=(UI, 9)).pack(side="left", padx=(6, 0))
+        tk.Button(line, text="★ your pick ✕" if k in self.wanted else "☆ make it my pick", command=lambda k=k: (self._want(k), self._draw_picker()),
+                  bg=PANEL, fg=GOLD if k in self.wanted else MUTED, bd=0, activebackground=PANEL, activeforeground=GOLD,
+                  font=(UI, 8), cursor="hand2").pack(side="right")
         if k in in_shop:
-            tk.Label(line, text="IN THIS SHOP", bg="#3a2f10", fg=GOLD, font=(UI, 7, "bold"), padx=3).pack(side="right")
+            tk.Label(line, text="IN THIS SHOP", bg="#3a2f10", fg=GOLD, font=(UI, 7, "bold"), padx=3).pack(side="right", padx=(0, 4))
         facts = [f"{gain:+.1f} win chance"]
         if abs(extra) >= 0.3:
             facts.append(f"{extra:+.1f} of it from what you build around")
         if plan.damage_of and abs(dmg) >= 1.0:
             facts.append(f"{dmg:+.0f}% {plan.damage_of}")
-        tk.Label(box, text="  ·  ".join(facts), bg=PANEL, fg=GREEN, font=(UI, 8), wraplength=WIDTH - 14, justify="left").pack(
+        tk.Label(box, text="  ·  ".join(facts), bg=PANEL, fg=GREEN if gain > 0 else RED, font=(UI, 8), wraplength=WIDTH - 14, justify="left").pack(
             anchor="w", padx=6)
         options = rec.get("rec") or []
         if options:
@@ -860,7 +961,7 @@ class Overlay:
             tk.Label(box, text="Sold whole, as a shop card.", bg=PANEL, fg=MUTED, font=(UI, 8)).pack(anchor="w", padx=6, pady=(2, 5))
         for text in plan.evidence:
             tk.Label(self.path, text=text, bg=BG, fg=MUTED, font=(UI, 7), wraplength=WIDTH, justify="left").pack(anchor="w")
-        tk.Label(self.path, text="tick: you have it     gold bar: on sale in this shop     click a picture for its parts", bg=BG,
+        tk.Label(self.path, text="tick: you have it    ★ your pick    gold bar: on sale here    click a picture for parts", bg=BG,
                  fg=MUTED, font=(UI, 7)).pack(anchor="w")
 
     def _toggle_inv(self):

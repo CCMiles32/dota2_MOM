@@ -68,6 +68,7 @@ class Plan:
     # (item key, win-chance points it adds with the plan held, how much of that is because of the plan,
     #  percent change in damage: of the chosen abilities when there are any, else of the hero in total)
     targets: list[tuple[str, float, float, float]] = field(default_factory=list)
+    chosen: set[str] = field(default_factory=set)  # target items the player picked by hand
     damage_of: str = ""  # what the damage number is about, e.g. "Shrapnel damage"
     aug_names: set[str] = field(default_factory=set)  # augments that are part of the plan (lower case)
     souvs: set[str] = field(default_factory=set)
@@ -89,7 +90,8 @@ class Plan:
 
 
 def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[tuple[str, str]],
-              owned_items: set[str] | None = None, damage=None) -> Plan:
+              owned_items: set[str] | None = None, damage=None, wanted: list[str] | None = None) -> Plan:
+    """The build to aim for. Items in `wanted` are always in it; the model fills the remaining places."""
     plan = Plan(hero=hero, goals=list(goals))
     if not model.ok:
         return plan  # with no goals this is simply the model's best build for the hero
@@ -127,15 +129,18 @@ def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[t
     built = goal_abilities(plan, damage)
     if damage is not None and damage.ok:
         plan.damage_of = (" and ".join(label(k) for k in built) + " damage") if built else "damage"
-    for _ in range(TARGET_ITEMS):
-        pool = [k for k in cands if k not in state.items]
+    wanted = [k for k in dict.fromkeys(wanted or []) if k in data.items and k not in state.items]
+    plan.chosen = set(wanted)
+    for _ in range(max(TARGET_ITEMS, len(wanted))):
+        forced = [k for k in wanted if k not in state.items]  # your own picks come first
+        pool = forced or [k for k in cands if k not in state.items]
         after, after_plain = with_each(state, pool), with_each(plain, pool)
         gains = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
         without = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, plain, after_plain)
         dmg = damage_change(plan, damage, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
         credit = [DAMAGE_WEIGHT * max(-DAMAGE_CAP, min(DAMAGE_CAP, d)) if built else 0.0 for d in dmg]
         best = max(range(len(pool)), key=lambda i: gains[i] + SYNERGY_WEIGHT * (gains[i] - without[i]) + credit[i])
-        if gains[best] + credit[best] <= 0:
+        if not forced and gains[best] + credit[best] <= 0:
             break
         plan.targets.append((pool[best], round(gains[best], 2), round(gains[best] - without[best], 2), round(dmg[best], 1)))
         state, plain = after[best], after_plain[best]
@@ -153,6 +158,30 @@ def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[t
             pct = damage_change(plan, damage, difficulty, PLAN_ROUND, PLAN_ACT, h, [state])[0]
             plan.targets[i] = (*plan.targets[i][:3], round(pct, 1))
     return plan
+
+
+def item_values(model: StateModel, data, hero: str, difficulty: int, goals: list[tuple[str, str]],
+                owned_items: set[str] | None = None) -> list[tuple[str, float]]:
+    """Every finished item with the win-chance points it adds to what you hold and build around, best first.
+
+    Each is judged on its own, late in the run, so the numbers compare items with each other; they do not
+    add up across items.
+    """
+    if not model.ok:
+        return []
+    plan = Plan(hero=hero, goals=list(goals))
+    state = plan.imagine(model, Holding(gold=0.0))
+    for k in owned_items or ():
+        if k in data.items and data.items[k].get("r") != "base":
+            state.add_item(k, float(data.items[k].get("c") or 0))
+    pool = [k for k, rec in data.items.items() if rec.get("r") != "base" and model.knows("item", k) and k not in state.items]
+    after = []
+    for k in pool:
+        h = state.copy()
+        h.add_item(k, float(data.items[k].get("c") or 0))
+        after.append(h)
+    gains = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
+    return sorted(zip(pool, (round(g, 1) for g in gains)), key=lambda t: -t[1])
 
 
 def goal_abilities(plan: Plan, damage) -> list[str]:

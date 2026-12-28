@@ -651,8 +651,8 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
     """
     from state_value import Holding
 
-    if plan is not None and (plan.hero != hero or not plan.goals):
-        plan = None
+    if plan is not None and (plan.hero != hero or not (plan.goals or plan.chosen)):
+        plan = None  # with nothing chosen the build path is only a suggestion and does not tilt the shop
 
     digits = re.match(r"\d+", diff or "")
     difficulty = int(digits.group()) if digits else 5  # "All": the difficulty most matches were played on
@@ -726,7 +726,8 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
 def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: int, gold: int, cards: dict) -> None:
     from planner import DELAY_PENALTY, PLAN_BONUS, parts_of
 
-    targets = {t[0]: data.item_name(t[0]) for t in plan.targets}
+    # Items you picked by hand are the plan; with none picked, the whole path the model made for your goals is.
+    targets = {t[0]: data.item_name(t[0]) for t in plan.targets if not plan.chosen or t[0] in plan.chosen}
     steps = {part: name for k, name in targets.items() for part in parts_of(data, k)}
     goal_souvs = {data.S[s] for s in range(len(data.S)) if data.internal.get(data.S[s]) in plan.souvs} if plan.souvs else set()
     for o in shop.offers:
