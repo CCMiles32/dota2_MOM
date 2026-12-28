@@ -65,6 +65,7 @@ class Shop:
     lines: list = field(default_factory=list)  # every text line read, kept for non-shop screens
     inv: Inventory = field(default_factory=Inventory)  # what the HUD shows the player has
     owned_augs: list = field(default_factory=list)  # (title, stat labels) from the open augment panel
+    tip_souvs: list = field(default_factory=list)  # souvenirs named in an open tooltip
     is_shop: bool = False
 
 
@@ -114,6 +115,7 @@ def read_hud(bgr: np.ndarray, data: MomData, lib: IconLib, lines: list | None = 
     shop.lines = lines if lines is not None else _pooled_lines(bgr, (1.0, 1.3))
     shop.inv = read_inventory(bgr, shop.lines, data, lib, _SOUV_LIB[1])
     shop.owned_augs = _read_augment_totals(shop.lines)
+    shop.tip_souvs = _read_souvenir_tooltip(shop.lines, data)
     return shop
 
 
@@ -123,12 +125,17 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
     shop = read_hud(bgr, data, lib, lines)
 
     totals = []
-    for ln in sorted((ln for ln in lines if re.match(r"\s*TOTAL", ln.text, re.I)), key=lambda ln: ln.cx):
+    # ("TOTAL BONUS:" is a line in the game's side panel, not a shop column)
+    for ln in sorted((ln for ln in lines if re.match(r"\s*TOTAL(?!\s*[A-Za-z]{3})", ln.text, re.I)), key=lambda ln: ln.cx):
         if totals and ln.cx - totals[-1].cx < 6 * ln.h:  # same label read twice: keep the one with a number
             if _last_number(totals[-1].text) is None:
                 totals[-1] = ln
             continue
         totals.append(ln)
+    if totals:
+        row_y = statistics.median(t.y for t in totals)
+        totals = [t for t in totals if abs(t.y - row_y) < 2 * t.h]
+        totals = _add_missing_totals(bgr, lines, totals, data)
     if len(totals) >= 2:
         unit = statistics.median(b.cx - a.cx for a, b in zip(totals, totals[1:]))
     elif totals:
@@ -186,6 +193,9 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         kind = kind_at(d.cx, d.cy)
         if kind is None:
             continue
+        tot = totals[column_of(d.cx)]
+        if d.cx <= panel_x and abs(d.cy - tot.cy) < 0.08 * unit:
+            continue  # on the TOTAL line itself: the coin pile, not an item
         # The name is printed right of the icon (above it for the big card icon)
         near = None
         for i, (ln, key, conf) in enumerate(texts):
@@ -289,6 +299,50 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         elif shop.gold != shop.inv.gold:
             shop.notes.append(f"gold reads {shop.gold:,} in the shop and {shop.inv.gold:,} on the HUD: check it")
     return shop
+
+
+def _add_missing_totals(bgr: np.ndarray, lines: list, totals: list, data: MomData) -> list:
+    """A column whose TOTAL line was not read still has its build's name above it: add that column back."""
+    if not totals:
+        return totals
+    row = statistics.median(t.y for t in totals)
+    h = statistics.median(t.h for t in totals)
+    unit = statistics.median(b.cx - a.cx for a, b in zip(totals, totals[1:])) if len(totals) >= 2 else h * 17.8
+    H, W = bgr.shape[:2]
+    out = list(totals)
+    for ln in lines:
+        if not (row - 0.56 * unit < ln.y < row - 0.3 * unit) or any(abs(t.cx - ln.cx) < 0.45 * unit for t in out):
+            continue
+        key, conf = data.match_name(ln.text)
+        if not key or conf < 0.85:
+            continue
+        x0, x1 = int(max(0, ln.cx - 0.3 * unit)), int(min(W, ln.cx + 0.3 * unit))
+        y0, y1 = int(max(0, row - h)), int(min(H, row + 2.2 * h))
+        votes = []
+        for zoom in (2.0, 3.0):
+            for got in ocr.read_lines(bgr[y0:y1, x0:x1], zoom):
+                n = _last_number(got.text.split(":")[-1])
+                if n is not None and n >= 100:
+                    votes.append(n)
+        text = f"TOTAL: {max(set(votes), key=votes.count)}" if votes else "TOTAL"
+        out.append(ocr.Line(text, ln.cx - 0.15 * unit, row, 0.3 * unit, h))
+    return sorted(out, key=lambda t: t.cx)
+
+
+def _read_souvenir_tooltip(lines: list, data: MomData) -> list[int]:
+    """A hovered souvenir shows a tooltip: its name with SOUVENIR printed on the line below."""
+    found: list[int] = []
+    for tag in lines:
+        if not re.fullmatch(r"\s*SOUVENIR\s*", tag.text, re.I):
+            continue
+        above = [ln for ln in lines if 0 < tag.y - ln.y < 3.5 * tag.h and abs(ln.x - tag.x) < 2 * tag.h and ln is not tag]
+        for ln in sorted(above, key=lambda ln: -ln.y):
+            sidx, _ = data.match_souvenir(ln.text)
+            if sidx is not None:
+                if sidx not in found:
+                    found.append(sidx)
+                break
+    return found
 
 
 def _read_augment_totals(lines: list) -> list[tuple[str, list[str]]]:

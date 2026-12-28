@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / "settings.json"
 HOTKEY_VK, HOTKEY_NAME = 0x77, "F8"
 ITEMS_VK, ITEMS_NAME = 0x78, "F9"
+SOUV_VK, SOUV_NAME = 0x79, "F10"
 BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
 MARK_SECONDS = 20
 
@@ -122,7 +123,15 @@ class Overlay:
         self.items_button = tk.Button(root, text=f"Read my items & augments  ({ITEMS_NAME})" if WINDOWS else "Read my items & augments",
                                       command=self.read_items, bg="#2b2f3a", fg=FG, activebackground="#3a3f4d",
                                       activeforeground=FG, bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2")
-        self.items_button.pack(fill="x", padx=8, pady=(0, 6))
+        self.items_button.pack(fill="x", padx=8, pady=(0, 3))
+        self.souv_button = tk.Button(root, text=f"Read hovered souvenir  ({SOUV_NAME})" if WINDOWS else "Read hovered souvenir",
+                                     command=self.read_souvenir, bg="#2b2f3a", fg=FG, activebackground="#3a3f4d",
+                                     activeforeground=FG, bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2")
+        self.souv_button.pack(fill="x", padx=8, pady=(0, 3))
+        self.labels_var = tk.BooleanVar(value=bool(self.cfg.get("labels", True)))
+        tk.Checkbutton(root, text="Show what was read, over the shop", variable=self.labels_var, bg=BG, fg=MUTED,
+                       selectcolor="#22252e", activebackground=BG, activeforeground=FG, bd=0, highlightthickness=0,
+                       font=("Segoe UI", 8), anchor="w", command=self._save).pack(fill="x", padx=6, pady=(0, 4))
 
         self.status = tk.Label(root, text="Open the shop, then press the button.", bg=BG, fg=MUTED,
                                font=("Segoe UI", 8), wraplength=250, justify="left", anchor="w")
@@ -170,7 +179,8 @@ class Overlay:
             threading.Thread(target=self._hotkey_loop, daemon=True).start()
         if demo:
             root.after(300, self._toggle_build)
-            root.after(1200, self.read_items if "--demo-items" in sys.argv else self.suggest)
+            root.after(1200, self.read_items if "--demo-items" in sys.argv else
+                       self.read_souvenir if "--demo-souvenir" in sys.argv else self.suggest)
 
     # ---- window plumbing -------------------------------------------------
     def _drag_start(self, e):
@@ -183,7 +193,8 @@ class Overlay:
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
                         augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
-                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))))
+                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))),
+                        labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -203,19 +214,21 @@ class Overlay:
             except OSError:
                 what = b""
             conn.close()
-            self.root.after(0, self.read_items if what.startswith(b"items") else self.suggest)
+            self.root.after(0, self.read_items if what.startswith(b"items") else
+                            self.read_souvenir if what.startswith(b"souv") else self.suggest)
 
     def _hotkey_loop(self):
         from ctypes import wintypes
 
         ok = bool(user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK))  # MOD_NOREPEAT
         ok = bool(user32.RegisterHotKey(None, 2, 0x4000, ITEMS_VK)) or ok
+        ok = bool(user32.RegisterHotKey(None, 3, 0x4000, SOUV_VK)) or ok
         if not ok:
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
             if msg.message == 0x0312:  # WM_HOTKEY
-                self.root.after(0, self.read_items if msg.wParam == 2 else self.suggest)
+                self.root.after(0, {2: self.read_items, 3: self.read_souvenir}.get(msg.wParam, self.suggest))
 
     def quit(self):
         self._save()
@@ -226,13 +239,18 @@ class Overlay:
         """The second button: only note what you have (HUD items and souvenirs, open augment panel)."""
         self.suggest(mode="items")
 
+    def read_souvenir(self):
+        """The third button: add the souvenir whose tooltip is open (hover it, then press)."""
+        self.suggest(mode="souvenir")
+
     def suggest(self, mode: str = "shop"):
         if self.busy:
             return
         self.busy = True
         self.mode = mode
         self.clear_marks()
-        self.status.config(text="Reading your items…" if mode == "items" else "Reading the shop…", fg=MUTED)
+        self.status.config(text={"items": "Reading your items…", "souvenir": "Reading the souvenir…"}.get(mode, "Reading the shop…"),
+                           fg=MUTED)
         self.root.withdraw()  # keep the overlay itself out of the screenshot
         self.root.after(120, self._capture)
 
@@ -268,8 +286,8 @@ class Overlay:
         if not self.demo:
             self._keep_capture(frame)
         try:
-            if self.mode == "items":
-                self._note_items(read_hud(frame, self.data, self.lib))
+            if self.mode in ("items", "souvenir"):
+                self._note_items(read_hud(frame, self.data, self.lib), only_tooltip=self.mode == "souvenir")
                 return
             shop = read_shop(frame, self.data, self.lib)
             if shop.inv.hero:  # the hero name printed on the HUD
@@ -291,17 +309,29 @@ class Overlay:
         finally:
             self.busy = False
 
-    def _note_items(self, hud: Shop):
+    def _note_items(self, hud: Shop, only_tooltip: bool = False):
         """Store what the screen shows you have. Runs on the worker thread; the window is updated after."""
         if hud.inv.hero:
             self.hero_var.set(next(n for k, n in self.data.heroes if k == hud.inv.hero))
         hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
         parts = []
-        if hud.inv.seen:  # the HUD is the truth for items and souvenirs: replace what was read before
-            self.auto = [self.data.item_name(k) for k in hud.inv.items] + [self.data.S[s] for s in hud.inv.souvenirs]
+        is_souv = lambda n: self.inv_names.get(n, ("item",))[0] == "souv"  # noqa: E731
+        # Souvenirs are never lost during a run, and their HUD picture is hidden while on cooldown,
+        # so ones noted before are kept; items are replaced by what the HUD shows now.
+        souvs = [n for n in self.auto if is_souv(n)]
+        tips = [self.data.S[s] for s in hud.tip_souvs]
+        if only_tooltip:
+            if tips:
+                parts.append("souvenir: " + ", ".join(tips))
+            self.auto = [n for n in self.auto if not is_souv(n)] + list(dict.fromkeys(souvs + tips))
+        elif hud.inv.seen:
+            souvs = list(dict.fromkeys(souvs + [self.data.S[s] for s in hud.inv.souvenirs] + tips))
+            self.auto = [self.data.item_name(k) for k in hud.inv.items] + souvs
             parts += [f"{len(hud.inv.items)} item" + ("" if len(hud.inv.items) == 1 else "s"),
-                      f"{len(hud.inv.souvenirs)} souvenir" + ("" if len(hud.inv.souvenirs) == 1 else "s")]
+                      f"{len(souvs)} souvenir" + ("" if len(souvs) == 1 else "s")]
         new = []
+        if only_tooltip:
+            hud.owned_augs = []
         for title, stats in hud.owned_augs:  # augments add up across presses, one item panel at a time
             sidx, name, _ = self.data.match_scroll(hero, title, stats)
             internal = self.data.internal.get(name) if sidx is not None else None
@@ -310,7 +340,8 @@ class Overlay:
                 self.augs[internal] = self.data.pretty(name, hero)
         if hud.owned_augs:
             parts.append("augments: " + (", ".join(new) if new else "none matched the data"))
-        text = ("Read " + ", ".join(parts)) if parts else "No HUD or augment panel found on screen."
+        text = ("Read " + ", ".join(parts)) if parts else (
+            "No souvenir tooltip found. Hover a souvenir, then press." if only_tooltip else "No HUD or augment panel found on screen.")
         if self.demo:
             print(f"demo items: {text} | {self.auto} | {list(self.augs.values())}", flush=True)
 
@@ -325,6 +356,7 @@ class Overlay:
         self.root.after(0, done)
 
     def _show(self, shop: Shop, ranked: list[Offer], origin):
+        self.last_shop = shop
         for w in self.result.winfo_children():
             w.destroy()
         if self.demo:
@@ -427,8 +459,9 @@ class Overlay:
                      justify="left").grid(row=100 + k, column=0, columnspan=2, sticky="w", pady=1)
         for j, name in enumerate(auto):
             souv = self.inv_names.get(name, ("item",))[0] == "souv"
-            tk.Label(self.chips, text=f"{name} · seen", bg=BG, fg=GOLD if souv else MUTED, font=("Segoe UI", 8), anchor="w"
-                     ).grid(row=j // 2, column=j % 2, sticky="w", padx=(0, 6), pady=1)
+            tk.Button(self.chips, text=f"{name} · seen ✕", command=lambda n=name: (self.auto.remove(n), self._draw_owned(), self._save()),
+                      bg=BG, fg=GOLD if souv else MUTED, bd=0, font=("Segoe UI", 8), anchor="w", activebackground=BG
+                      ).grid(row=j // 2, column=j % 2, sticky="w", padx=(0, 6), pady=1)
         base = (len(auto) + 1) // 2
         for i, name in enumerate(self.owned):
             souv = self.inv_names[name][0] == "souv"
@@ -471,8 +504,32 @@ class Overlay:
                 tk.Label(line, text=name, bg=BG, fg=FG, font=("Segoe UI", 9), anchor="w").pack(side="left", padx=4)
 
     # ---- marks drawn over the shop --------------------------------------
+    def _label_read(self, shop: Shop, origin):
+        """Write what was read under each thing in the shop, so a misread is easy to spot."""
+        ox, oy = origin
+        for o in shop.offers:
+            price = "owned" if o.owned else (f"{o.price:,}g" if o.price else "no price")
+            text = f"{o.name} · {price}"
+            if o.kind == "card":
+                text = f"build: {text}" + (" · pinned" if o.pinned else "")
+            if o.aug_name and o.kind != "aug":
+                text += f"\n+ {o.aug_name}"
+            m = tk.Toplevel(self.root)
+            m.overrideredirect(True)
+            m.attributes("-topmost", True)
+            m.attributes("-alpha", 0.9)
+            tk.Label(m, text=text, bg="#06283a", fg="#8fe3ff", font=("Segoe UI", 8), padx=3, pady=0, justify="left").pack()
+            m.update_idletasks()
+            m.geometry(f"+{int(ox + o.x)}+{int(oy + o.y + o.h + 2)}")
+            _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+            if not WINDOWS:
+                m.bind("<Button-1>", lambda e: self.clear_marks())
+            self.marks.append(m)
+
     def _mark(self, ranked: list[Offer], top: Offer, origin):
         ox, oy = origin
+        if self.labels_var.get():
+            self._label_read(shop=self.last_shop, origin=origin)
         for o in ranked:
             if o.share <= 0 and o is not top:
                 continue
@@ -550,10 +607,10 @@ def grab_screen(pointer: tuple[int, int], custom_cmd: str | None = None):
 
 def main():
     args = sys.argv[1:]
-    if "--trigger" in args or "--trigger-items" in args:
+    if "--trigger" in args or "--trigger-items" in args or "--trigger-souvenir" in args:
         try:
             with socket.create_connection(("127.0.0.1", TRIGGER_PORT), timeout=2) as c:
-                c.sendall(b"items" if "--trigger-items" in args else b"shop")
+                c.sendall(b"items" if "--trigger-items" in args else b"souv" if "--trigger-souvenir" in args else b"shop")
         except OSError:
             print("The overlay is not running.")
             return 1
@@ -563,7 +620,7 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(2)  # so screenshot pixels and window positions agree
         except Exception:  # noqa: BLE001
             pass
-    demo = "--demo" in args or "--demo-items" in args
+    demo = "--demo" in args or "--demo-items" in args or "--demo-souvenir" in args
     image = next((a for a in args if not a.startswith("--")), None)
     app = Overlay(image=image, demo=demo)
     if demo and image:

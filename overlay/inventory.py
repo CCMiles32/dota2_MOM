@@ -19,7 +19,7 @@ from mom_data import MomData
 ITEM_W = 0.0585  # inventory slot width as a fraction of screen height
 ITEM_THRESH = 0.80
 SOUV_D = 0.046  # souvenir circle diameter as a fraction of screen height
-SOUV_THRESH = 0.62
+SOUV_THRESH = 0.80  # live captures: the right souvenir scores 0.84-0.96, look-alikes up to 0.76
 MIN_STD = 30.0  # grey-level spread a real icon has
 
 
