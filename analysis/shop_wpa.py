@@ -28,6 +28,15 @@ Outputs (written to --out-dir, default output/wpa/):
   - augment_wpa.csv            / .parquet
   - souvenir_npc_wpa.csv       / .parquet
   - meta_decisions_wpa.csv
+  - context_wpa.csv            / .parquet   (WPA of an offer given something the player already owns)
+  - context_wpa.json                         (compact copy published next to the dashboard)
+
+Context WPA ("given what you own"):
+  The same Stage-2 estimator, grouped additionally by one thing the player held going into the
+  shop: an item in the previous round's inventory, an augment socketed on one of those items, or a
+  souvenir picked or bought in an earlier round. Each (hero, offer, owned thing) cell is shrunk
+  toward that hero's overall WPA for the offer, so thin cells stay close to the general number.
+  `lift_pct` is the shrunk difference from the hero's overall WPA. Pass --no-context to skip it.
 
 Usage:
   python3 analysis/shop_wpa.py --data-dir output
@@ -214,6 +223,158 @@ def _adjust_aug_stats_for_item(
     return df.groupby(["affix_id", "affix_key", "affix_display_name"], dropna=False, sort=False, as_index=False)[sum_cols].sum()
 
 
+def parse_inventory_augment_names(inv_json: str | None) -> list[str]:
+    """Internal names of the augments socketed on the items in an inventory_after_offer_json value."""
+    if not inv_json or not isinstance(inv_json, str) or len(inv_json) < 3:
+        return []
+    try:
+        arr = json.loads(inv_json)
+    except Exception:
+        return []
+    out: list[str] = []
+    for entry in arr if isinstance(arr, list) else []:
+        if isinstance(entry, dict):
+            for aug in entry.get("augments") or []:
+                nm = aug.get("augment_name") if isinstance(aug, dict) else None
+                if isinstance(nm, str) and nm:
+                    out.append(nm)
+    return out
+
+
+def build_owned_souvenirs(batches: list[Path], mom_items_esc: str, out_path: Path) -> bool:
+    """Write (match_id, slot, from_round, souv_key): a souvenir counts as owned in rounds after `from_round`.
+
+    Souvenirs come from the event NPC picks (the free door prize and the post-boss dealer) and from
+    limited time offers bought in the shop. "After" keeps a souvenir taken late in a round from being
+    counted as owned during that same round's shop.
+    """
+    import duckdb  # type: ignore[import-not-found]
+
+    npc = [b / "event_npc_offers.parquet" for b in batches if (b / "event_npc_offers.parquet").exists()]
+    shop = [b / "shop_offers.parquet" for b in batches if (b / "shop_offers.parquet").exists()]
+    parts: list[str] = []
+    if npc:
+        nlist = ", ".join(f"'{sql_esc_path(fp)}'" for fp in npc)
+        parts.append(
+            f"""SELECT e.match_id, e.slot, e.round_number AS from_round, mi.internal_name AS souv_key
+                FROM read_parquet([{nlist}], union_by_name=true) e
+                JOIN read_parquet('{mom_items_esc}') mi ON e.ability_id = mi.item_id
+                WHERE e.picked AND NOT e.is_dismiss AND mi.category = 'souvenir'"""
+        )
+    if shop:
+        slist = ", ".join(f"'{sql_esc_path(fp)}'" for fp in shop)
+        parts.append(
+            f"""SELECT s.match_id, s.slot, s.round_number AS from_round, mi.internal_name AS souv_key
+                FROM read_parquet([{slist}], union_by_name=true) s
+                JOIN read_parquet('{mom_items_esc}') mi ON s.item_id = mi.item_id
+                WHERE s.bought AND mi.category = 'souvenir'"""
+        )
+    if not parts:
+        return False
+    con = duckdb.connect(":memory:")
+    con.execute(
+        f"""COPY (
+                SELECT match_id, slot, souv_key, min(from_round) AS from_round
+                FROM ({' UNION ALL '.join(parts)}) GROUP BY 1, 2, 3
+            ) TO '{sql_esc_path(out_path)}' (FORMAT PARQUET, COMPRESSION ZSTD);"""
+    )
+    con.close()
+    return True
+
+
+def write_context_tables(
+    args: argparse.Namespace,
+    eb_diag: dict[str, Any],
+    global_prior: dict[tuple[Any, ...], float],
+    shop_hero_parts: list[pd.DataFrame],
+    ctx_hero_parts: list[pd.DataFrame],
+    ctx_all_parts: list[pd.DataFrame],
+    n_matches: int,
+) -> None:
+    """Finalize, filter and write the context WPA tables (see the module docstring)."""
+    item_cols = ["offer_kind", "item_id", "item_key", "display_name"]
+    hero_cols = ["hero_name", *item_cols]
+    hero_stats = _collapse(shop_hero_parts, hero_cols, {"_cost": "sum"})
+    wpa_hero, eb_diag["by_hero"] = aggregate_wpa_from_stats(
+        hero_stats, hero_cols, prior_map=global_prior, prior_key_cols=["offer_kind", "item_key"], shrink_k=args.shrink_k
+    )
+    hero_prior = {(r["hero_name"], r["offer_kind"], r["item_key"]): r["wpa_eb_pct"] / 100.0 for _, r in wpa_hero.iterrows()}
+
+    ctx_cols = [*hero_cols, "ctx_kind", "ctx_key"]
+    wpa_ctx, eb_diag["context_by_hero"] = aggregate_wpa_from_stats(
+        _collapse(ctx_hero_parts, ctx_cols, {"_cost": "sum"}),
+        ctx_cols,
+        prior_map=hero_prior,
+        prior_key_cols=["hero_name", "offer_kind", "item_key"],
+        shrink_k=args.shrink_k,
+        min_offers=args.ctx_min_offers,
+    )
+    all_cols = [*item_cols, "ctx_kind", "ctx_key"]
+    wpa_all, eb_diag["context_all_heroes"] = aggregate_wpa_from_stats(
+        _collapse(ctx_all_parts, all_cols, {"_cost": "sum"}),
+        all_cols,
+        prior_map=global_prior,
+        prior_key_cols=["offer_kind", "item_key"],
+        shrink_k=args.shrink_k,
+        min_offers=args.ctx_min_offers,
+    )
+    frames: list[pd.DataFrame] = []
+    if not wpa_ctx.empty:
+        wpa_ctx["base_wpa_pct"] = [
+            round(100.0 * hero_prior.get((h, k, i), 0.0), 2)
+            for h, k, i in zip(wpa_ctx["hero_name"], wpa_ctx["offer_kind"], wpa_ctx["item_key"])
+        ]
+        frames.append(wpa_ctx)
+    if not wpa_all.empty:
+        wpa_all.insert(0, "hero_name", "*")
+        wpa_all["base_wpa_pct"] = [
+            round(100.0 * global_prior.get((k, i), 0.0), 2) for k, i in zip(wpa_all["offer_kind"], wpa_all["item_key"])
+        ]
+        frames.append(wpa_all)
+    if not frames:
+        return
+    out = pd.concat(frames, ignore_index=True)
+    out = out[(out["bought"] >= args.ctx_min_side) & (out["passed"] >= args.ctx_min_side)].copy()
+    out["lift_pct"] = (out["wpa_eb_pct"] - out["base_wpa_pct"]).round(2)
+    keep = [
+        "hero_name", "offer_kind", "item_key", "display_name", "ctx_kind", "ctx_key",
+        "offers", "bought", "passed", "n_clusters", "wpa_raw_pct", "wpa_eb_pct", "base_wpa_pct", "lift_pct", "se_pct", "post_se_pct",
+    ]
+    out = out[[c for c in keep if c in out.columns]].sort_values(["hero_name", "item_key", "ctx_kind", "ctx_key"]).reset_index(drop=True)
+    write_table_csv_and_parquet(out, args.out_dir, "context_wpa")
+
+    # Compact copy for the overlay: names in one table, rows grouped by hero.
+    names: dict[str, int] = {}
+
+    def nid(v: str) -> int:
+        return names.setdefault(v, len(names))
+
+    kinds = ["shop_item_header", "shop_item_component", "limited_time_offer", "enchantment_scroll", "recipe"]
+    ctx_kinds = ["item", "augment", "souvenir"]
+    rows: dict[str, list[list[Any]]] = {}
+    for r in out.itertuples(index=False):
+        if r.offer_kind not in kinds or r.ctx_kind not in ctx_kinds or abs(float(r.lift_pct)) < args.ctx_min_lift:
+            continue
+        se = None if pd.isna(r.post_se_pct) else float(r.post_se_pct)
+        rows.setdefault(r.hero_name, []).append(
+            [kinds.index(r.offer_kind), nid(r.item_key), ctx_kinds.index(r.ctx_kind), nid(r.ctx_key), int(r.offers), int(r.bought), float(r.lift_pct), se]
+        )
+    payload = {
+        "version": 1,
+        "matches": n_matches,
+        "min_offers": args.ctx_min_offers,
+        "min_side": args.ctx_min_side,
+        "min_lift": args.ctx_min_lift,
+        "offer_kinds": kinds,
+        "ctx_kinds": ctx_kinds,
+        "columns": ["offer_kind", "item", "ctx_kind", "ctx", "offers", "bought", "lift_pct", "post_se_pct"],
+        "names": list(names),
+        "rows": rows,
+    }
+    (args.out_dir / "context_wpa.json").write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"Context WPA: {len(out)} cells ({sum(len(v) for v in rows.values())} published) -> {args.out_dir / 'context_wpa.json'}", flush=True)
+
+
 def main() -> None:
     t0 = time.perf_counter()
     parser = argparse.ArgumentParser(description="Compute round-conditioned Shop WPA & Event NPC WPA.")
@@ -257,6 +418,25 @@ def main() -> None:
         type=int,
         default=25,
         help="Number of Parquet batches processed per DuckDB streaming chunk (default: 25).",
+    )
+    parser.add_argument("--no-context", action="store_true", help="Skip the context (given-what-you-own) WPA tables.")
+    parser.add_argument(
+        "--ctx-min-offers",
+        type=int,
+        default=40,
+        help="Smallest number of offers a (hero, offer, owned thing) cell needs to be written out (default: 40).",
+    )
+    parser.add_argument(
+        "--ctx-min-side",
+        type=int,
+        default=6,
+        help="Smallest number of both bought and passed offers a context cell needs (default: 6).",
+    )
+    parser.add_argument(
+        "--ctx-min-lift",
+        type=float,
+        default=0.15,
+        help="Leave cells whose shrunk lift is smaller than this (in WPA points) out of context_wpa.json (default: 0.15).",
     )
     args = parser.parse_args()
     enforce_affordable = not args.include_unaffordable
@@ -334,6 +514,20 @@ def main() -> None:
         ].copy()
         prs_stage["prev_inv_items"] = [_parse_inv(v) for v in valid_prs["prev_inv_json"].tolist()] if "prev_inv_json" in valid_prs.columns else [[] for _ in range(len(prs_stage))]
 
+        # Augments socketed on the items held going into the shop, for the context tables.
+        aug_cache: dict[str, list[str]] = {}
+
+        def _parse_augs(raw_v: Any) -> list[str]:
+            if not isinstance(raw_v, str) or len(raw_v) < 3:
+                return []
+            c = aug_cache.get(raw_v)
+            if c is None:
+                c = parse_inventory_augment_names(raw_v)
+                aug_cache[raw_v] = c
+            return c
+
+        prs_stage["prev_inv_augs"] = [_parse_augs(v) for v in valid_prs["prev_inv_json"].tolist()] if "prev_inv_json" in valid_prs.columns else [[] for _ in range(len(prs_stage))]
+
         con_stage = duckdb.connect(":memory:")
         con_stage.register("prs_mem", prs_stage)
         con_stage.execute(f"COPY prs_mem TO '{sql_esc_path(prs_resid_path)}' (FORMAT PARQUET, COMPRESSION ZSTD);")
@@ -347,6 +541,9 @@ def main() -> None:
         aff_where = "WHERE remaining_cost <= 0 OR coalesce(offer_gold_start, 0) >= remaining_cost" if enforce_affordable else ""
         forced_sql = ", ".join(f"'{n}'" for n in sorted(FORCED_PICK_NPCS))
         chunks = [batches[i : i + args.batch_chunk_size] for i in range(0, len(batches), args.batch_chunk_size)]
+        own_souv_path = tmp_dir / "own_souv.parquet"
+        use_ctx = has_shop and not args.no_context
+        has_own_souv = use_ctx and build_owned_souvenirs(batches, mom_items_esc, own_souv_path)
 
         clean_shop_sql = f"""
             CREATE OR REPLACE TEMP TABLE chunk_shop_clean AS
@@ -449,6 +646,9 @@ def main() -> None:
         shop_ha_parts: list[pd.DataFrame] = []
         aug_parts: list[pd.DataFrame] = []
         npc_parts: list[pd.DataFrame] = []
+        shop_hero_parts: list[pd.DataFrame] = []
+        ctx_hero_parts: list[pd.DataFrame] = []
+        ctx_all_parts: list[pd.DataFrame] = []
 
         for c_idx, chunk in enumerate(chunks, 1):
             con = duckdb.connect(":memory:")
@@ -492,7 +692,7 @@ def main() -> None:
                     """
                 )
 
-                def _shop_agg(gcols: list[str], cl_expr: str = "match_id") -> pd.DataFrame:
+                def _shop_agg(gcols: list[str], cl_expr: str = "match_id", src: str = "chunk_sv") -> pd.DataFrame:
                     g_sql = ", ".join(gcols)
                     return con.execute(
                         f"""
@@ -510,7 +710,7 @@ def main() -> None:
                                 sum(w_b * win_resid)::DOUBLE AS m_rb,
                                 sum(w_p * win_resid)::DOUBLE AS m_rp,
                                 sum(remaining_cost)::DOUBLE AS m_cost
-                            FROM chunk_sv
+                            FROM {src}
                             GROUP BY 1, {g_sql}
                         )
                         SELECT {g_sql}, {CLUSTER_SQL_SELECT}, sum(m_cost)::DOUBLE AS _cost
@@ -526,6 +726,49 @@ def main() -> None:
                 shop_act_parts.append(_shop_agg(["act", "offer_kind", "item_id", "item_key", "display_name", "item_category"]))
                 shop_rnd_parts.append(_shop_agg(["round_number", "act", "offer_kind", "item_id", "item_key", "display_name"]))
                 shop_ha_parts.append(_shop_agg(["hero_name", "act", "offer_kind", "item_id", "item_key", "display_name"]))
+
+                if use_ctx:
+                    # One row per thing the player held going into this shop visit.
+                    souv_sql = (
+                        f"""UNION ALL
+                            SELECT pr.match_id, pr.round_number, pr.slot, 'souvenir' AS ctx_kind, o.souv_key AS ctx_key
+                            FROM prs_resid pr
+                            JOIN read_parquet('{sql_esc_path(own_souv_path)}') o
+                              ON pr.match_id = o.match_id AND pr.slot = o.slot AND pr.round_number > o.from_round
+                            WHERE pr.match_id IN (SELECT match_id FROM chunk_matches)"""
+                        if has_own_souv
+                        else ""
+                    )
+                    con.execute("CREATE OR REPLACE TEMP TABLE chunk_matches AS SELECT DISTINCT match_id FROM chunk_sv")
+                    con.execute(
+                        f"""
+                        CREATE OR REPLACE TEMP TABLE chunk_ctx AS
+                        SELECT DISTINCT * FROM (
+                            SELECT match_id, round_number, slot, 'item' AS ctx_kind, unnest(prev_inv_items) AS ctx_key
+                            FROM prs_resid WHERE match_id IN (SELECT match_id FROM chunk_matches)
+                            UNION ALL
+                            SELECT match_id, round_number, slot, 'augment' AS ctx_kind, unnest(prev_inv_augs) AS ctx_key
+                            FROM prs_resid WHERE match_id IN (SELECT match_id FROM chunk_matches)
+                            {souv_sql}
+                        )
+                        """
+                    )
+                    con.execute(
+                        """
+                        CREATE OR REPLACE TEMP VIEW chunk_sv_ctx AS
+                        SELECT sv.*, c.ctx_kind, c.ctx_key
+                        FROM chunk_sv sv
+                        JOIN chunk_ctx c USING (match_id, round_number, slot)
+                        WHERE c.ctx_key <> sv.item_key
+                        """
+                    )
+                    shop_hero_parts.append(_shop_agg(["hero_name", "offer_kind", "item_id", "item_key", "display_name"]))
+                    ctx_hero_parts.append(
+                        _shop_agg(["hero_name", "offer_kind", "item_id", "item_key", "display_name", "ctx_kind", "ctx_key"], src="chunk_sv_ctx")
+                    )
+                    ctx_all_parts.append(
+                        _shop_agg(["offer_kind", "item_id", "item_key", "display_name", "ctx_kind", "ctx_key"], src="chunk_sv_ctx")
+                    )
 
                 aug_parts.append(
                     con.execute(
@@ -690,6 +933,12 @@ def main() -> None:
     write_table_csv_and_parquet(wpa_by_act, args.out_dir, "shop_wpa_by_act")
     write_table_csv_and_parquet(wpa_by_round, args.out_dir, "shop_wpa_by_round")
     write_table_csv_and_parquet(wpa_by_hero_act, args.out_dir, "shop_wpa_by_hero_act")
+
+    # 3b. Context WPA: the same offers, split by one thing the player already owned.
+    if ctx_hero_parts:
+        write_context_tables(
+            args, eb_diag, global_prior, shop_hero_parts, ctx_hero_parts, ctx_all_parts, int(baseline_out.get("n_matches") or 0)
+        )
 
     # 4. Deduplicated, Item-Adjusted Augment WPA
     aug_raw_stats = _collapse(aug_parts, ["offer_kind", "item_key", "affix_id", "affix_key", "affix_display_name"], {"_cost": "sum"})

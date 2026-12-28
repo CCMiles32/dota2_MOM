@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import shutil
 import base64
 import gzip
 import json
@@ -371,6 +372,12 @@ def main() -> None:
     parser.add_argument("--out-html", type=Path, default=Path("output/dashboard.html"))
     parser.add_argument("--for-artifact", action="store_true", help="Omit :root theme fallbacks when embedding inside a themed iframe.")
     parser.add_argument("--uncompressed", action="store_true", help="Embed plain JSON instead of gzip+base64 payload.")
+    parser.add_argument(
+        "--context-json",
+        type=Path,
+        default=Path("output/wpa/context_wpa.json"),
+        help="Context WPA table from shop_wpa.py; copied next to the HTML when it exists (used by the shop overlay).",
+    )
     args = parser.parse_args()
 
     raw = json.loads(args.data_json.read_text(encoding="utf-8"))
@@ -384,6 +391,9 @@ def main() -> None:
 
     args.out_html.parent.mkdir(parents=True, exist_ok=True)
     args.out_html.write_text(html, encoding="utf-8")
+    if args.context_json.exists():
+        shutil.copyfile(args.context_json, args.out_html.parent / "context_wpa.json")
+        print(f"Copied {args.context_json} -> {args.out_html.parent / 'context_wpa.json'}")
     n_imgs = len(compact.get("I", []))
     mode = "plain JSON" if args.uncompressed else "gzip+base64"
     print(

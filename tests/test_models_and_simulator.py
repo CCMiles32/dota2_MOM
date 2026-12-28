@@ -387,5 +387,61 @@ class TestStatisticalAndModelInvariants(unittest.TestCase):
         self.assertAlmostEqual(compute_pacing_wait(100.0, 1, 60.0, now_mono=100.4), 0.6, places=5)
 
 
+
+
+class ContextWpaHelperTests(unittest.TestCase):
+    """Helpers behind the context (given-what-you-own) WPA tables in shop_wpa.py."""
+
+    def test_parse_inventory_augment_names(self) -> None:
+        from shop_wpa import parse_inventory_augment_names
+
+        inv = json.dumps(
+            [
+                {"item_name": "item_boots", "augments": [{"augment_name": "affix_a", "level": 3}, {"augment_name": "affix_b"}]},
+                {"item_name": "item_crown", "augments": []},
+                "item_plain_string",
+            ]
+        )
+        self.assertEqual(parse_inventory_augment_names(inv), ["affix_a", "affix_b"])
+        self.assertEqual(parse_inventory_augment_names(None), [])
+        self.assertEqual(parse_inventory_augment_names("not json"), [])
+
+    def test_owned_souvenirs_start_after_the_round_they_were_taken(self) -> None:
+        import duckdb
+
+        from shop_wpa import build_owned_souvenirs
+        from wpa_core import sql_esc_path
+
+        tmp = Path(tempfile.mkdtemp(prefix="mom_ctx_test_"))
+        try:
+            batch = tmp / "batch_0001"
+            batch.mkdir()
+            con = duckdb.connect(":memory:")
+            items = tmp / "mom_items.parquet"
+            con.execute(
+                f"""COPY (SELECT * FROM (VALUES (1, 'relic_a', 'souvenir'), (2, 'relic_b', 'souvenir'), (3, 'item_boots', 'base_item'))
+                        t(item_id, internal_name, category)) TO '{sql_esc_path(items)}' (FORMAT PARQUET)"""
+            )
+            con.execute(
+                f"""COPY (SELECT * FROM (VALUES (10, 0, 1, 1, true, false), (10, 0, 5, 2, false, false), (10, 0, 5, 2, true, true))
+                        t(match_id, slot, round_number, ability_id, picked, is_dismiss))
+                    TO '{sql_esc_path(batch / "event_npc_offers.parquet")}' (FORMAT PARQUET)"""
+            )
+            con.execute(
+                f"""COPY (SELECT * FROM (VALUES (10, 0, 7, 2, true), (10, 0, 3, 3, true))
+                        t(match_id, slot, round_number, item_id, bought))
+                    TO '{sql_esc_path(batch / "shop_offers.parquet")}' (FORMAT PARQUET)"""
+            )
+            out = tmp / "own.parquet"
+            self.assertTrue(build_owned_souvenirs([batch], sql_esc_path(items), out))
+            rows = con.execute(f"SELECT souv_key, from_round FROM read_parquet('{sql_esc_path(out)}') ORDER BY 1").fetchall()
+            con.close()
+            # relic_a picked at the round-1 door prize; relic_b only counts from the round-7 purchase
+            # (the unpicked and dismissed dealer rows are ignored); boots is not a souvenir.
+            self.assertEqual(rows, [("relic_a", 1), ("relic_b", 7)])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

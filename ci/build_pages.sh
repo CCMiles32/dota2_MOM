@@ -40,6 +40,10 @@ fi
 echo "==> Exporting dashboard data"
 "$PYTHON" analysis/export_dashboard_data.py --data-dir output --out output/dashboard_data.json
 
+echo "==> Computing context WPA (what to buy given what you own)"
+"$PYTHON" analysis/shop_wpa.py --data-dir output --out-dir output/wpa >/dev/null \
+  || echo "WARNING: shop_wpa.py failed; publishing without context_wpa.json"
+
 echo "==> Fetching icons"
 "$PYTHON" analysis/fetch_icons.py || echo "WARNING: icon fetch failed; building without some icons"
 
@@ -48,4 +52,4 @@ mkdir -p public
 "$PYTHON" analysis/build_dashboard.py --data-json output/dashboard_data.json --out-html public/index.html
 
 # Keep the CI cache small: only the parsed dataset and collector state are worth keeping.
-rm -rf output/staging_replays output/scratch output/dashboard_data.json output/slices
+rm -rf output/staging_replays output/scratch output/dashboard_data.json output/slices output/wpa

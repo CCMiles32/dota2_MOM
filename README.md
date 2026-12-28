@@ -175,6 +175,14 @@ python3 analysis/blessing_wpa.py --data-dir output
 
 CSV and Parquet outputs are written to `output/wpa/`.
 
+`shop_wpa.py` also writes **context WPA** (`context_wpa.csv/.parquet/.json`): the WPA of each shop
+offer given one thing the player already held going into that shop (an item, an augment socketed
+on an item, or a souvenir), per hero and across all heroes. Each cell is shrunk toward the hero's
+overall WPA for that offer, and `lift_pct` is the difference. `build_dashboard.py` copies
+`output/wpa/context_wpa.json` next to the HTML, so run `shop_wpa.py` before building and publish
+`context_wpa.json` beside `index.html`; the shop overlay (`overlay/`) downloads it from there.
+Tune with `--ctx-min-offers`, `--ctx-min-side` and `--ctx-min-lift`, or skip with `--no-context`.
+
 ### 5. Run the Shop Decision Simulator
 
 Evaluate a manual shop state:

@@ -30,6 +30,9 @@ class MomData:
         self.params: dict = self.base["sim"]["params"]
         self._slices: dict[str, dict] = dict(self.base["slices"])
         self.relic_aug: dict[int, tuple[int, str]] = {}  # souvenir augment -> (its souvenir, what it changes)
+        self.internal: dict[str, str] = {}  # display name of a souvenir or augment -> the project's internal name
+        self.ctx: dict[str, dict[tuple[int, str], dict[tuple[int, str], tuple[float, int]]]] = {}
+        self.ctx_meta: dict = {}
         self.heroes: list[tuple[str, str]] = sorted(
             ((h["key"], h["name"]) for h in self._slices["all"]["heroes"]), key=lambda t: t[1]
         )
@@ -47,6 +50,7 @@ class MomData:
             for nm in (rec["n"], re.sub(r"\s*\(.*?\)\s*$", "", rec["n"])):
                 self.names.setdefault(norm(nm), key)
         self._load_relic_map()
+        self._load_context()
 
     def slice(self, key: str) -> dict:
         if key not in self._slices:
@@ -155,6 +159,9 @@ class MomData:
             return
         index = {name: i for i, name in enumerate(self.S) if isinstance(name, str)}
         recs = list(json.loads(path.read_text(encoding="utf-8")).values())
+        for r in recs:
+            if r.get("category") in ("souvenir", "augment", "souvenir_augment", "scroll"):
+                self.internal.setdefault(r.get("display_name", ""), r.get("internal_name", ""))
         relics = {r["internal_name"].split("relic_", 1)[1]: r["display_name"] for r in recs
                   if r.get("internal_name", "").startswith("item_dark_carnival_relic_")}
         for r in recs:
@@ -166,6 +173,49 @@ class MomData:
             aug, souv = index.get(r["display_name"]), index.get(relics.get(stem, ""))
             if stem and aug is not None and souv is not None:
                 self.relic_aug[aug] = (souv, rest[len(stem) + 1:].replace("_", " "))
+
+    # ---- "given what you own" win rates ------------------------------------
+    CTX_OFFER = {"card": 0, "comp": 1, "lto": 2, "souv": 2, "aug": 3}
+    CTX_OWNED = {"item": 0, "augment": 1, "souvenir": 2}
+    CTX_CAP = 3.0  # most the owned things together may move one offer, in WPA points
+
+    def _load_context(self) -> None:
+        """Load context_wpa.json (written by analysis/shop_wpa.py) when it has been downloaded."""
+        path = self.dir / "context_wpa.json"
+        if not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            names = raw["names"]
+            for hero, rows in raw["rows"].items():
+                table = self.ctx.setdefault(hero, {})
+                for kind, item, ckind, cname, offers, _bought, lift, _se in rows:
+                    table.setdefault((kind, names[item]), {})[(ckind, names[cname])] = (float(lift), int(offers))
+            self.ctx_meta = {k: raw.get(k) for k in ("matches", "min_offers", "min_side", "min_lift")}
+        except (KeyError, ValueError, TypeError):
+            self.ctx, self.ctx_meta = {}, {}
+
+    def context_lift(self, hero: str, kind: str, internal: str | None,
+                     owned: list[tuple[str, str, str]]) -> tuple[float, list[str]]:
+        """How much the things you own change an offer's win-rate gain, from recorded matches.
+
+        `owned` is (kind, internal name, display name) per owned thing. This hero's own record is used
+        when there is one, otherwise the record across all heroes. Returns the total (capped) and a
+        short reason per owned thing that moved it, biggest first.
+        """
+        if not self.ctx or not internal or kind not in self.CTX_OFFER:
+            return 0.0, []
+        key = (self.CTX_OFFER[kind], internal)
+        mine, everyone = self.ctx.get(hero, {}).get(key, {}), self.ctx.get("*", {}).get(key, {})
+        hits: list[tuple[float, str]] = []
+        for okind, oname, label in owned:
+            ck = (self.CTX_OWNED[okind], oname)
+            row = mine.get(ck) or everyone.get(ck)
+            if row:
+                hits.append((row[0], f"{row[0]:+.1f} with your {label} ({row[1]:,} offers)"))
+        hits.sort(key=lambda h: -abs(h[0]))
+        total = max(-self.CTX_CAP, min(self.CTX_CAP, sum(h[0] for h in hits)))
+        return round(total, 2), [h[1] for h in hits[:2]]
 
     def match_souvenir(self, text: str) -> tuple[int | None, float]:
         t = norm(text)

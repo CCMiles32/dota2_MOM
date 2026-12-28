@@ -414,10 +414,21 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
     act = shop.stage or (1 if rnd is None else (1 if rnd <= 4 else 2 if rnd <= 9 else 3))
     gold = shop.gold if gold is None else gold
     hurdle = data.buy_hurdle(act)
+    # Recorded effect of what you own on each offer (empty until context data has been published).
+    owned_ctx = [("item", k, data.item_name(k)) for k in sorted(owned_items) if k in data.items]
+    owned_ctx += [("souvenir", data.internal[data.S[s_]], data.S[s_]) for s_ in sorted(owned_souvs) if data.S[s_] in data.internal]
+
+    def lift(o: Offer) -> tuple[float, str]:
+        internal = o.key or (data.internal.get(data.S[o.sidxs[0]]) if o.sidxs else None)
+        amount, reasons = data.context_lift(hero, o.kind, internal, owned_ctx)
+        return amount, "; ".join(reasons)
+
     cards = {o.column: o for o in shop.offers if o.kind == "card"}
     for c in cards.values():
         c.wpa, c.source = data.lookup_wpa(hero, diff, act, rnd, "card", c.sidxs)
         c.own_wpa = c.wpa
+        extra, c.why = lift(c)
+        c.wpa = round(c.wpa + extra, 2)
     for o in shop.offers:
         if o.kind == "card":
             continue
@@ -465,6 +476,14 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             o.owned, o.why = True, "you already have it"
         if o.kind != "aug" and o.aug_wpa is not None:
             o.wpa = round(o.wpa + o.aug_wpa, 2)  # the item comes with this augment already on it
+        extra, reason = lift(o)
+        if extra:
+            # A part's own record only counts partly (see PART_OWN_WEIGHT), and so does its lift.
+            o.wpa = round(o.wpa + extra * (PART_OWN_WEIGHT if o.kind == "comp" else 1.0), 2)
+            o.why = "; ".join(x for x in (o.why, reason) if x)
+        card = cards.get(o.column) if o.kind == "comp" else None
+        if card is not None and card.why and o.toward == card.name:
+            o.why = "; ".join(x for x in (o.why, f"{card.name} {card.why}") if x)
         o.value = o.wpa - (o.price or 0) / 100 * hurdle
         o.affordable = gold is None or (o.price or 0) <= gold
     buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]

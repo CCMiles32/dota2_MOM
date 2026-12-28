@@ -49,6 +49,20 @@ def fetch_data() -> dict:
             print(f"  difficulty slice {df['label']}: {len(r.content) / 1e6:.1f} MB")
         else:
             print(f"  difficulty slice {df['label']}: not available ({r.status_code})")
+    # "Given what you own" win rates. Published beside the dashboard once the data owner has run
+    # analysis/shop_wpa.py; a local run of that script takes priority.
+    local = HERE.parent / "output" / "wpa" / "context_wpa.json"
+    if local.exists():
+        (DATA_DIR / "context_wpa.json").write_bytes(local.read_bytes())
+        print("  context data: copied from output/wpa")
+    else:
+        r = requests.get(SITE + "context_wpa.json", headers=UA, timeout=120)
+        if r.ok and r.content[:1] == b"{":
+            (DATA_DIR / "context_wpa.json").write_bytes(r.content)
+            print(f"  context data: {len(r.content) / 1e6:.1f} MB")
+        else:
+            (DATA_DIR / "context_wpa.json").unlink(missing_ok=True)
+            print("  context data: not published yet (suggestions use the general numbers)")
     return base
 
 

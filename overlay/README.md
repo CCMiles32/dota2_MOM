@@ -46,6 +46,10 @@ land off target; the list in the overlay is still right.
   pictures under SOUVENIRS. They show in "My items & souvenirs" marked "seen". Add anything it missed by
   typing the name and pressing Enter (stash and backpack items, for example); "New run" clears what you typed.
 - **Pinned build targets count more.** Pin a build card in the shop and its parts score higher.
+- **Recorded pairings**: when context data is available, each offer is adjusted by how it did in matches
+  where the player already held each thing you own (an item or a souvenir), for your hero when there are
+  enough games and across all heroes otherwise. The list shows each adjustment and how many offers it
+  rests on, for example "+0.6 with your Keen Beacon (312 offers)".
 - **What you own changes the scores**: a part that combines with one of your items is valued by the item
   it makes, duplicates of what you have get 0, and a souvenir augment only scores if you own its souvenir.
 - **Souvenir or augment screens**: press the button on Crumpy's free souvenir pick at the start, or on the
@@ -80,8 +84,9 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - The build targets at the top are read but get no points: you buy their parts, not the target.
 - When a price cannot be read, the item's normal price is used.
 - Augments already on your items are not read (the game only shows them in tooltips).
-- The data has no record of which items win with which souvenir, so "building around a souvenir" means
-  its own augments are valued and listed first under Best build; item scores do not change with it.
+- "Given what you own" win rates come from `context_wpa.json`, which `analysis/shop_wpa.py` writes and the
+  dashboard publishes. Until the published site includes it, `setup_data.py` reports "context data: not
+  published yet" and item scores do not change with your souvenir; only its augments are valued.
 - An item tooltip left open over the shop can be read as an extra offer.
 - The souvenir screens (Crumpy's free souvenir at the start and reward after each boss) were tuned on
   frames from gameplay videos. Other event stalls are matched by name only and are untested.
