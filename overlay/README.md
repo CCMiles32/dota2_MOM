@@ -13,7 +13,11 @@ not send any input to the game.
 1. Set Dota 2 to **Borderless Window** (Settings > Video). An overlay cannot draw over exclusive fullscreen.
 2. Double-click `Shop Overlay.bat`. The first run installs the Python packages and downloads the data.
 3. Pick your hero and difficulty in the overlay. Drag it by its title to move it.
-4. Open the shop in a run and press the button or **F8**.
+4. Press **Read my items & augments** (**F9**) whenever what you hold changes. It notes the hero, items and
+   souvenirs on the HUD, and the augments listed in an open item augment panel. It is kept until you press
+   it again or "New run".
+5. Open the shop in a run and press **Shop suggestion** (**F8**). It reads only the shop and scores it
+   against what was last noted.
 
 ## Linux
 
@@ -29,6 +33,7 @@ not send any input to the game.
 To press the button from a key, bind this command to a key in your desktop's keyboard settings:
 
     /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger
+    /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger-items   (Read my items & augments)
 
 Linux notes: the numbers drawn over the shop cannot let clicks through, so clicking one removes them
 (they also clear by themselves after 20 seconds). On Wayland the overlay runs through XWayland, the same
@@ -46,7 +51,7 @@ land off target; the list in the overlay is still right.
   pictures under SOUVENIRS. They show in "My items & souvenirs" marked "seen". Add anything it missed by
   typing the name and pressing Enter (stash and backpack items, for example); "New run" clears what you typed.
 - **Augments on your items**: open an item's augment panel (the one with AUGMENT TOTALS on the right) and
-  press the button. The augments listed there are remembered, shown in "My items & souvenirs", used for the
+  press **Read my items & augments**. The augments listed there are remembered, shown in "My items & souvenirs", used for the
   recorded pairings, and a shop augment you already have is marked as stacking.
 - **Pinned build targets count more.** Pin a build card in the shop and its parts score higher.
 - **Recorded pairings**: when context data is available, each offer is adjusted by how it did in matches

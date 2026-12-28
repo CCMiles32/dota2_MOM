@@ -89,7 +89,8 @@ def read_inventory(bgr: np.ndarray, lines: list, data: MomData, lib: IconLib, so
 
     # Gold counter in the bottom right corner: read the patch again enlarged and take the commonest answer.
     num = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{1,6})\s*$")
-    spots = [ln for ln in low if ln.cx > 0.86 * W and ln.y > 0.9 * H and num.search(ln.text.strip())]
+    clock = re.compile(r"\d\s*[/:.-]\s*\d")  # a taskbar date or time over a windowed game is not gold
+    spots = [ln for ln in low if ln.cx > 0.86 * W and ln.y > 0.9 * H and num.search(ln.text.strip()) and not clock.search(ln.text)]
     if spots:
         import ocr
 
@@ -99,7 +100,7 @@ def read_inventory(bgr: np.ndarray, lines: list, data: MomData, lib: IconLib, so
         golds = [int(num.search(l.text.strip()).group(1).replace(",", "")) for l in spots]
         for zoom in (2, 3, 4):
             for got in ocr.read_lines(patch, zoom):
-                if (m := num.search(got.text.strip())) and got.h > 0.6 * ln.h:
+                if (m := num.search(got.text.strip())) and got.h > 0.6 * ln.h and not clock.search(got.text):
                     golds.append(int(m.group(1).replace(",", "")))
         if golds:
             best = max(set(golds), key=golds.count)

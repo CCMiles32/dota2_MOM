@@ -29,11 +29,12 @@ import numpy as np
 
 from icons import IconLib
 from mom_data import MomData
-from shop import Offer, Shop, read_shop, score
+from shop import Offer, Shop, read_hud, read_shop, score
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / "settings.json"
 HOTKEY_VK, HOTKEY_NAME = 0x77, "F8"
+ITEMS_VK, ITEMS_NAME = 0x78, "F9"
 BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
 MARK_SECONDS = 20
 
@@ -117,7 +118,11 @@ class Overlay:
         self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})" if WINDOWS else "Shop suggestion", command=self.suggest, bg=GOLD,
                                 fg="#1b1500", activebackground="#ffd873", bd=0, font=("Segoe UI", 11, "bold"),
                                 padx=10, pady=6, cursor="hand2")
-        self.button.pack(fill="x", padx=8, pady=6)
+        self.button.pack(fill="x", padx=8, pady=(6, 3))
+        self.items_button = tk.Button(root, text=f"Read my items & augments  ({ITEMS_NAME})" if WINDOWS else "Read my items & augments",
+                                      command=self.read_items, bg="#2b2f3a", fg=FG, activebackground="#3a3f4d",
+                                      activeforeground=FG, bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2")
+        self.items_button.pack(fill="x", padx=8, pady=(0, 6))
 
         self.status = tk.Label(root, text="Open the shop, then press the button.", bg=BG, fg=MUTED,
                                font=("Segoe UI", 8), wraplength=250, justify="left", anchor="w")
@@ -128,7 +133,8 @@ class Overlay:
         # What you own: used to skip duplicates and to value parts that combine with your items.
         self.inv_names = self.data.inventory_names()
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
-        self.auto: list[str] = []  # read from the screen on the last press
+        # Read from the screen by the "Read my items" button; kept until it is pressed again or "New run".
+        self.auto: list[str] = [n for n in self.cfg.get("seen", []) if n in self.inv_names]
         # Augments on your items, read whenever the item augment panel is open: internal name -> label
         self.augs: dict[str, str] = dict(self.cfg.get("augs", {}))
         self.inv_open = False
@@ -164,7 +170,7 @@ class Overlay:
             threading.Thread(target=self._hotkey_loop, daemon=True).start()
         if demo:
             root.after(300, self._toggle_build)
-            root.after(1200, self.suggest)
+            root.after(1200, self.read_items if "--demo-items" in sys.argv else self.suggest)
 
     # ---- window plumbing -------------------------------------------------
     def _drag_start(self, e):
@@ -176,7 +182,8 @@ class Overlay:
     def _save(self):
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
-                        augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))))
+                        augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
+                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -190,30 +197,42 @@ class Overlay:
             return
         while True:
             conn, _ = srv.accept()
+            try:
+                conn.settimeout(0.5)
+                what = conn.recv(8)
+            except OSError:
+                what = b""
             conn.close()
-            self.root.after(0, self.suggest)
+            self.root.after(0, self.read_items if what.startswith(b"items") else self.suggest)
 
     def _hotkey_loop(self):
         from ctypes import wintypes
 
-        if not user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK):  # MOD_NOREPEAT
+        ok = bool(user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK))  # MOD_NOREPEAT
+        ok = bool(user32.RegisterHotKey(None, 2, 0x4000, ITEMS_VK)) or ok
+        if not ok:
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
             if msg.message == 0x0312:  # WM_HOTKEY
-                self.root.after(0, self.suggest)
+                self.root.after(0, self.read_items if msg.wParam == 2 else self.suggest)
 
     def quit(self):
         self._save()
         self.root.destroy()
 
     # ---- the button ------------------------------------------------------
-    def suggest(self):
+    def read_items(self):
+        """The second button: only note what you have (HUD items and souvenirs, open augment panel)."""
+        self.suggest(mode="items")
+
+    def suggest(self, mode: str = "shop"):
         if self.busy:
             return
         self.busy = True
+        self.mode = mode
         self.clear_marks()
-        self.status.config(text="Reading the shop…", fg=MUTED)
+        self.status.config(text="Reading your items…" if mode == "items" else "Reading the shop…", fg=MUTED)
         self.root.withdraw()  # keep the overlay itself out of the screenshot
         self.root.after(120, self._capture)
 
@@ -249,6 +268,9 @@ class Overlay:
         if not self.demo:
             self._keep_capture(frame)
         try:
+            if self.mode == "items":
+                self._note_items(read_hud(frame, self.data, self.lib))
+                return
             shop = read_shop(frame, self.data, self.lib)
             if shop.inv.hero:  # the hero name printed on the HUD
                 self.hero_var.set(next(n for k, n in self.data.heroes if k == shop.inv.hero))
@@ -256,16 +278,9 @@ class Overlay:
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
             typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
             self.typed_gold = int(typed) if typed else None
-            self.new_augs = []
-            for title, stats in shop.owned_augs:
-                sidx, name, _ = self.data.match_scroll(hero, title, stats)
-                internal = self.data.internal.get(name) if sidx is not None else None
-                if internal:
-                    self.new_augs.append(self.data.pretty(name, hero))
-                    self.augs[internal] = self.data.pretty(name, hero)
             items, souvs = self._owned_sets()
             ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
-                           owned_augs=self.augs)
+                           owned_augs=self.augs, use_hud=False)
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -276,27 +291,48 @@ class Overlay:
         finally:
             self.busy = False
 
+    def _note_items(self, hud: Shop):
+        """Store what the screen shows you have. Runs on the worker thread; the window is updated after."""
+        if hud.inv.hero:
+            self.hero_var.set(next(n for k, n in self.data.heroes if k == hud.inv.hero))
+        hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
+        parts = []
+        if hud.inv.seen:  # the HUD is the truth for items and souvenirs: replace what was read before
+            self.auto = [self.data.item_name(k) for k in hud.inv.items] + [self.data.S[s] for s in hud.inv.souvenirs]
+            parts += [f"{len(hud.inv.items)} item" + ("" if len(hud.inv.items) == 1 else "s"),
+                      f"{len(hud.inv.souvenirs)} souvenir" + ("" if len(hud.inv.souvenirs) == 1 else "s")]
+        new = []
+        for title, stats in hud.owned_augs:  # augments add up across presses, one item panel at a time
+            sidx, name, _ = self.data.match_scroll(hero, title, stats)
+            internal = self.data.internal.get(name) if sidx is not None else None
+            if internal:
+                new.append(self.data.pretty(name, hero))
+                self.augs[internal] = self.data.pretty(name, hero)
+        if hud.owned_augs:
+            parts.append("augments: " + (", ".join(new) if new else "none matched the data"))
+        text = ("Read " + ", ".join(parts)) if parts else "No HUD or augment panel found on screen."
+        if self.demo:
+            print(f"demo items: {text} | {self.auto} | {list(self.augs.values())}", flush=True)
+
+        def done():
+            self.status.config(text=text, fg=GREEN if parts else RED)
+            self._draw_owned()
+            self._fill_build()
+            self._save()
+            if self.demo:
+                self.root.after(900, self._demo_snapshot)
+
+        self.root.after(0, done)
+
     def _show(self, shop: Shop, ranked: list[Offer], origin):
         for w in self.result.winfo_children():
             w.destroy()
         if self.demo:
             print(f"demo: {len(ranked)} items, gold={shop.gold}, stage={shop.stage}, notes={shop.notes}", flush=True)
             self.root.after(900, self._demo_snapshot)
-        if not ranked and shop.owned_augs:
-            got = getattr(self, "new_augs", [])
-            self.status.config(text=("Augments noted: " + ", ".join(got)) if got else "Augment panel read, but none matched the data.",
-                               fg=GREEN if got else RED)
-            self._draw_owned()
-            self._save()
-            return
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
-        # What the screen shows you have: the HUD inventory and souvenirs, plus rows the shop marks OWNED.
-        self.auto = [self.data.item_name(k) for k in shop.inv.items] + [self.data.S[s] for s in shop.inv.souvenirs]
-        self.auto += [o.name for o in shop.offers if o.owned and o.kind == "comp" and o.name not in self.auto]
-        self._draw_owned()
-        self._fill_build()
         choice = not shop.is_shop
         if choice:
             self.status.config(text=f"{self.hero_var.get()} · choice screen · {len(ranked)} options", fg=MUTED)
@@ -376,6 +412,7 @@ class Overlay:
 
     def _clear_owned(self):
         self.owned.clear()
+        self.auto.clear()
         self.augs.clear()
         self._draw_owned()
         self._save()
@@ -513,9 +550,10 @@ def grab_screen(pointer: tuple[int, int], custom_cmd: str | None = None):
 
 def main():
     args = sys.argv[1:]
-    if "--trigger" in args:
+    if "--trigger" in args or "--trigger-items" in args:
         try:
-            socket.create_connection(("127.0.0.1", TRIGGER_PORT), timeout=2).close()
+            with socket.create_connection(("127.0.0.1", TRIGGER_PORT), timeout=2) as c:
+                c.sendall(b"items" if "--trigger-items" in args else b"shop")
         except OSError:
             print("The overlay is not running.")
             return 1
@@ -525,7 +563,7 @@ def main():
             ctypes.windll.shcore.SetProcessDpiAwareness(2)  # so screenshot pixels and window positions agree
         except Exception:  # noqa: BLE001
             pass
-    demo = "--demo" in args
+    demo = "--demo" in args or "--demo-items" in args
     image = next((a for a in args if not a.startswith("--")), None)
     app = Overlay(image=image, demo=demo)
     if demo and image:

@@ -93,23 +93,34 @@ def _pick(cands: list[tuple[float, int]], tol: float) -> int | None:
 _SOUV_LIB: tuple | None = None
 
 
-def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
-    shop = Shop()
-    H, W = bgr.shape[:2]
-    # The game's font reads differently at different sizes, so read at several and pool the lines.
-    base = max(1.0, min(2.0, 3000 / W))
+def _pooled_lines(bgr: np.ndarray, scales: tuple[float, ...] = (1.0, 1.3, 0.8, 0.62)) -> list:
+    """The game's font reads differently at different sizes, so read at several and pool the lines."""
+    base = max(1.0, min(2.0, 3000 / bgr.shape[1]))
     lines: list[ocr.Line] = []
-    for sc in (base, base * 1.3, base * 0.8, base * 0.62):
-        for ln in ocr.read_lines(bgr, scale=sc):
+    for sc in scales:
+        for ln in ocr.read_lines(bgr, scale=base * sc):
             same = [o for o in lines if abs(o.cx - ln.cx) < max(o.w, ln.w) / 2 and abs(o.cy - ln.cy) < max(o.h, ln.h) / 2]
             if not any(o.text.replace(" ", "").upper() == ln.text.replace(" ", "").upper() for o in same):
                 lines.append(ln)
+    return lines
 
+
+def read_hud(bgr: np.ndarray, data: MomData, lib: IconLib, lines: list | None = None) -> Shop:
+    """Only what the player has: hero, gold, items and souvenirs on the HUD, and the open augment panel."""
     global _SOUV_LIB
     if _SOUV_LIB is None or _SOUV_LIB[0] is not data:
         _SOUV_LIB = (data, SouvenirLib(data))
-    shop.inv = read_inventory(bgr, lines, data, lib, _SOUV_LIB[1])
-    shop.owned_augs = _read_augment_totals(lines)
+    shop = Shop()
+    shop.lines = lines if lines is not None else _pooled_lines(bgr, (1.0, 1.3))
+    shop.inv = read_inventory(bgr, shop.lines, data, lib, _SOUV_LIB[1])
+    shop.owned_augs = _read_augment_totals(shop.lines)
+    return shop
+
+
+def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
+    H, W = bgr.shape[:2]
+    lines = _pooled_lines(bgr)
+    shop = read_hud(bgr, data, lib, lines)
 
     totals = []
     for ln in sorted((ln for ln in lines if re.match(r"\s*TOTAL", ln.text, re.I)), key=lambda ln: ln.cx):
@@ -423,7 +434,7 @@ UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less 
 
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
           gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None,
-          owned_augs: dict[str, str] | None = None) -> list[Offer]:
+          owned_augs: dict[str, str] | None = None, use_hud: bool = True) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
@@ -435,9 +446,10 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
     are left out. Pass `gold` to override the amount read from the screen.
     """
     # What the HUD shows is added to whatever the caller already knows the player has.
-    owned_items = set(owned_items or ()) | set(shop.inv.items)
-    owned_souvs = set(owned_souvs or ()) | set(shop.inv.souvenirs)
-    souvs_known = bool(owned_souvs) or shop.inv.seen
+    # (`use_hud=False` leaves that to the caller, who read the HUD separately.)
+    owned_items = set(owned_items or ()) | (set(shop.inv.items) if use_hud else set())
+    owned_souvs = set(owned_souvs or ()) | (set(shop.inv.souvenirs) if use_hud else set())
+    souvs_known = bool(owned_souvs) or (shop.inv.seen and use_hud)
     if not shop.is_shop:
         return score_choices(shop, data, hero, diff, owned_souvs)
     act = shop.stage or (1 if rnd is None else (1 if rnd <= 4 else 2 if rnd <= 9 else 3))
