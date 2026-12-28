@@ -15,5 +15,6 @@ if [ ! -d .venv ]; then
   python3 -m venv --system-site-packages .venv
   .venv/bin/pip install -q -r requirements.txt
 fi
+.venv/bin/python -c "import lightgbm" 2>/dev/null || .venv/bin/pip install -q -r requirements.txt
 [ -f data/base.json ] || .venv/bin/python setup_data.py
 exec .venv/bin/python app.py "$@"

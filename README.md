@@ -183,6 +183,37 @@ overall WPA for that offer, and `lift_pct` is the difference. `build_dashboard.p
 `context_wpa.json` beside `index.html`; the shop overlay (`overlay/`) downloads it from there.
 Tune with `--ctx-min-offers`, `--ctx-min-side` and `--ctx-min-lift`, or skip with `--no-context`.
 
+### State-value model (what to buy next, given everything you hold)
+
+`analysis/state_model.py` trains a LightGBM model of the chance of winning the run from a player's whole
+situation after a shop: hero, difficulty, round, gold, every item, augment and souvenir held, and how the
+run is going (net worth before the shop, lives, deaths, stars, rank, party size). A purchase is scored as
+the win chance after buying minus the win chance after passing, so gold has a cost and combinations are
+covered without counting each one.
+
+```bash
+python analysis/state_model.py --data-dir output        # writes output/model/state_model.txt + .json
+```
+
+Matches (not rows) are split into train / validation / test. On 52,466 matches (2.13M shop visits), with
+7,931 matches held out:
+
+| | log loss | AUC |
+| --- | --- | --- |
+| Before the shop, ignoring the build | 0.5270 | 0.797 |
+| State-value model | 0.5152 | 0.808 |
+
+Held-out shop visits grouped by how much the model says the purchases improved the state won more than
+expected by nearly that amount (rated -3.5 / -0.5 / +0.6 / +1.9 / +6.5 points; real -3.1 / -0.8 / +0.4 /
++1.9 / +6.1). Among visits in the same round that spent about the same gold, real gain per rated point is
+0.92 (SE 0.03). This is still learned from what players chose, not from an experiment.
+
+Held-out log loss by share of training matches: 0.5334 (3.9k matches), 0.5253 (9.8k), 0.5199 (19.7k),
+0.5152 (39.3k). It is still falling by about 0.005 per doubling, so more matches will improve it; the item,
+augment and souvenir inputs are taken from the data, so nothing needs changing to use them.
+
+The overlay loads the model from `overlay/model/` (gzip the `.txt` and copy the `.json` there).
+
 ### 5. Run the Shop Decision Simulator
 
 Evaluate a manual shop state:

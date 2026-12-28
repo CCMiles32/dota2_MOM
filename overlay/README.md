@@ -64,6 +64,14 @@ land off target; the list in the overlay is still right.
   small blue label under it with the name and price the overlay read (and the augment on it), so a
   misread is easy to spot. A tooltip left open over the shop hides what is under it.
 - **Pinned build targets count more.** Pin a build card in the shop and its parts score higher.
+- **The model**: when `model/state_model.txt.gz` and the `lightgbm` package are present, each offer is
+  valued by a model of the whole situation (hero, difficulty, round, gold, every item, augment and
+  souvenir you hold): your chance of winning the run after buying it, minus the chance after keeping the
+  gold. The list shows it as "model +2.8", and the header shows your current win chance. The model was
+  trained by `analysis/state_model.py` on 52,466 matches; on matches it never saw, its ratings of
+  purchases of the same size matched real results at 0.92 of their rated size. It learns from what players
+  did, so it cannot rate things nobody bought, and an offer it does not know falls back to the item record.
+  Pick a difficulty in the overlay for the model to use ("All" is treated as difficulty 5).
 - **Recorded pairings**: when context data is available, each offer is adjusted by how it did in matches
   where the player already held each thing you own (an item or a souvenir), for your hero when there are
   enough games and across all heroes otherwise. The list shows each adjustment and how many offers it

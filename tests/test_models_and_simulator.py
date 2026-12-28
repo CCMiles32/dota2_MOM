@@ -443,5 +443,51 @@ class ContextWpaHelperTests(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class StateModelHelperTests(unittest.TestCase):
+    def test_holding_tokens_counts_items_augment_levels_and_souvenirs(self) -> None:
+        from state_model import holding_tokens
+
+        inv = json.dumps([
+            {"item_name": "item_boots", "purchased_price": 500, "augments": []},
+            {"item_name": "item_boots", "purchased_price": 400, "augments": [{"augment_name": "aug_a", "level": 2}]},
+            {"item_name": "item_kaya", "purchased_price": 2000,
+             "augments": [{"augment_name": "aug_a", "level": 1}, {"augment_name": "aug_b", "level": 3}]},
+        ])
+        tok, nums = holding_tokens(inv, ["relic_x"])
+        self.assertEqual(tok, {"item:item_boots": 2.0, "item:item_kaya": 1.0, "aug:aug_a": 3.0, "aug:aug_b": 3.0, "souv:relic_x": 1.0})
+        self.assertEqual(nums, [3.0, 2900.0, 3.0, 6.0, 1.0])  # items, value, augments, levels, souvenirs
+        self.assertEqual(holding_tokens(None, []), ({}, [0.0, 0.0, 0.0, 0.0, 0.0]))
+        self.assertEqual(holding_tokens("not json", [])[0], {})
+
+    def test_match_split_is_stable_and_keeps_a_match_together(self) -> None:
+        from state_model import match_bucket
+
+        ids = np.array([9140753776, 9140753776, 9140753777, 123])
+        a, b = match_bucket(ids), match_bucket(ids[::-1])[::-1]
+        self.assertTrue(np.array_equal(a, b))  # depends only on the match id, not on order or on other matches
+        self.assertEqual(a[0], a[1])
+        self.assertTrue(((a >= 0) & (a < 1)).all())
+
+    def test_featurize_moves_gold_and_tokens_between_pre_and_post(self) -> None:
+        import pandas as pd
+        from state_model import CONTEXT, HOLDING, featurize
+
+        row = {c: 1 for c in CONTEXT}
+        row.update(hero_name="npc_dota_hero_mars", round_number=3, offer_gold_start=900, offer_gold_end=400,
+                   prev_inv_json="[]", inv_json=json.dumps([{"item_name": "item_boots", "purchased_price": 500, "augments": []}]),
+                   souvs="relic_x:3|relic_y:1")
+        df = pd.DataFrame([row])
+        heroes = {"npc_dota_hero_mars": 0}
+        post, vocab = featurize(df, "post", None, heroes, min_count=1)
+        pre, _ = featurize(df, "pre", vocab, heroes)
+        gold = len(CONTEXT) + 1 + HOLDING.index("gold")
+        tok = lambda name: len(CONTEXT) + 1 + len(HOLDING) + vocab[name]  # noqa: E731
+        self.assertEqual((post[0, gold], pre[0, gold]), (400.0, 900.0))
+        self.assertEqual((post[0, tok("item:item_boots")], pre[0, tok("item:item_boots")]), (1.0, 0.0))
+        # a souvenir taken this round is held after the shop but not before it; an earlier one is held in both
+        self.assertEqual((post[0, tok("souv:relic_x")], pre[0, tok("souv:relic_x")]), (1.0, 0.0))
+        self.assertEqual((post[0, tok("souv:relic_y")], pre[0, tok("souv:relic_y")]), (1.0, 1.0))
+
+
 if __name__ == "__main__":
     unittest.main()

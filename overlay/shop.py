@@ -47,6 +47,9 @@ class Offer:
     aug_titles: list[str] = field(default_factory=list)  # readings of the augment's title (own, or attached to an item)
     aug_stats: list[str] = field(default_factory=list)
     aug_name: str = ""  # matched augment, readable
+    aug_internal: str = ""  # the same augment under the project's internal name
+    model: float | None = None  # win-chance change from the state-value model, in points
+    record: float = 0.0  # the value from item records alone, kept for comparison
     aug_wpa: float | None = None
     curse: str = ""  # Eldritch penalty attached to an item
     own_wpa: float = 0.0  # the offer's own record, before build-path adjustments
@@ -66,6 +69,8 @@ class Shop:
     inv: Inventory = field(default_factory=Inventory)  # what the HUD shows the player has
     owned_augs: list = field(default_factory=list)  # (title, stat labels) from the open augment panel
     tip_souvs: list = field(default_factory=list)  # souvenirs named in an open tooltip
+    sub: int | None = None  # the stage about to start within the act ("UP NEXT: STAGE 1-2" -> 2)
+    win_chance: float | None = None  # the model's chance of winning from here, before buying
     is_shop: bool = False
 
 
@@ -147,9 +152,11 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
     shop.unit, shop.lines, shop.is_shop = unit, lines, True
 
     for ln in lines:
-        m = re.search(r"STAGE\s*(\d)", ln.text, re.I)
+        m = re.search(r"STAGE\s*(\d)(?:\s*-\s*(\d))?", ln.text, re.I)
         if m:
             shop.stage = int(m.group(1))
+            if m.group(2):
+                shop.sub = int(m.group(2))
     reroll = next((ln for ln in lines if re.search(r"re-?\s*roll|roll\s*shop|shop\s*free", ln.text, re.I)), None)
     if reroll:
         cands = [ln for ln in lines if ln is not reroll and abs(ln.cy - reroll.cy) < reroll.h and ln.x < reroll.x]
@@ -494,7 +501,7 @@ UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less 
 
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
           gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None,
-          owned_augs: dict[str, str] | None = None, use_hud: bool = True) -> list[Offer]:
+          owned_augs: dict[str, str] | None = None, use_hud: bool = True, model=None) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
@@ -543,6 +550,7 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             if sidx is not None:
                 w, src = data.lookup_wpa(hero, diff, act, rnd, "scroll", [sidx])
                 o.aug_name, o.aug_wpa = data.pretty(name, hero), w
+                o.aug_internal = data.internal.get(name, "")
                 if data.internal.get(name, "").lower() in have_aug:
                     o.why = "you already have this augment: it stacks"
                 need = data.scroll_souvenir(name)
@@ -595,7 +603,10 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
         if card is not None and card.why and o.toward == card.name:
             o.why = "; ".join(x for x in (o.why, f"{card.name} {card.why}") if x)
         o.value = o.wpa - (o.price or 0) / 100 * hurdle
+        o.record = o.value
         o.affordable = gold is None or (o.price or 0) <= gold
+    if model is not None and model.ok and gold is not None:
+        _apply_model(shop, data, model, hero, diff, act, rnd, gold, owned_items, owned_souvs, owned_augs, cards)
     buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]
     total = sum(max(0.0, o.value) for o in buyable if o.affordable)
     for o in shop.offers:
@@ -605,6 +616,75 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             if o.affordable:
                 o.share = 100 * max(0.0, o.value) / total
     return sorted(buyable, key=lambda o: (-o.share, -o.value))
+
+
+def shop_round(act: int, sub: int | None) -> int:
+    """Round number in the recorded matches for the shop before stage `act`-`sub`.
+
+    Recorded shops fall on rounds 2-4 (act 1), 6-9 (act 2) and 11-14 (act 3); rounds 5 and 10 are the
+    minigames between acts. Without the stage number, the middle of the act is used.
+    """
+    first, last = {1: (2, 4), 2: (6, 9), 3: (11, 14)}.get(act, (2, 4))
+    if sub is None:
+        return (first + last) // 2
+    return max(first, min(last, (sub if act == 1 else first + sub - 1)))
+
+
+def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: int, rnd: int | None, gold: int,
+                 owned_items: set[str], owned_souvs: set[int], owned_augs: dict[str, str], cards: dict) -> None:
+    """Replace each offer's value with the state-value model's: win chance after buying minus after passing."""
+    from state_value import Holding
+
+    digits = re.match(r"\d+", diff or "")
+    difficulty = int(digits.group()) if digits else 5  # "All": the difficulty most matches were played on
+    rnd = rnd or shop_round(act, shop.sub)
+    base = Holding(gold=float(gold))
+    for k in owned_items:
+        if k in data.items:
+            base.add_item(k, float(data.items[k].get("c") or 0))
+    for internal in owned_augs:
+        base.augs[internal] = base.augs.get(internal, 0.0) + 1.0
+    base.souvs = {data.internal[data.S[s]] for s in owned_souvs if data.S[s] in data.internal}
+    todo: list[tuple[Offer, object]] = []
+    for o in shop.offers:
+        if o.kind == "card" or o.owned or not o.price:
+            continue
+        h = base.copy()
+        h.gold -= o.price
+        if o.kind in ("comp", "lto"):
+            if not model.knows("item", o.key):
+                continue
+            h.add_item(o.key, float(o.price))
+            if o.aug_internal:
+                h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + 1.0
+            card = cards.get(o.column) if o.kind == "comp" else None
+            if card is not None and card.key and model.knows("item", card.key):
+                for parts in data.items[card.key].get("rec") or []:  # the last part finishes the build
+                    need: dict[str, int] = {}
+                    for part in parts:
+                        need[part] = need.get(part, 0) + 1
+                    if all(h.items.get(part, 0) >= n for part, n in need.items()):
+                        for part in parts:
+                            h.remove_item(part)
+                        h.add_item(card.key, 0.0)
+                        break
+        elif o.kind == "souv":
+            internal = data.internal.get(data.S[o.sidxs[0]]) if o.sidxs else None
+            if not model.knows("souv", internal):
+                continue
+            h.souvs.add(internal)
+        elif o.kind == "aug":
+            if not model.knows("aug", o.aug_internal):
+                continue
+            h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + 1.0
+        todo.append((o, h))
+    if not todo:
+        return
+    shop.win_chance = model.win_chance(hero, difficulty, rnd, act, base)
+    for (o, _), gain in zip(todo, model.gains(hero, difficulty, rnd, act, base, [h for _, h in todo])):
+        o.model = round(gain, 2)
+        o.value = o.model
+        o.why = "; ".join(x for x in (f"model {o.model:+.1f}", o.why) if x)
 
 
 def score_choices(shop: Shop, data: MomData, hero: str, diff: str, owned_souvs: set[int]) -> list[Offer]:

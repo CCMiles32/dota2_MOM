@@ -30,6 +30,7 @@ import numpy as np
 from icons import IconLib
 from mom_data import MomData
 from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
+from state_value import StateModel
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / "settings.json"
@@ -147,6 +148,7 @@ class Overlay:
 
         # What you own: used to skip duplicates and to value parts that combine with your items.
         self.inv_names = self.data.inventory_names()
+        self.model = StateModel()  # scores from item records alone when the model is not there
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
         # Read from the screen by the "Read my items" button; kept until it is pressed again or "New run".
         self.auto: list[str] = [n for n in self.cfg.get("seen", []) if n in self.inv_names]
@@ -327,7 +329,7 @@ class Overlay:
             self.typed_gold = int(typed) if typed else None
             items, souvs = self._owned_sets()
             ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
-                           owned_augs=self.augs, use_hud=False)
+                           owned_augs=self.augs, use_hud=False, model=self.model)
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -433,7 +435,10 @@ class Overlay:
         else:
             gold = "gold not read: type it in"
         if not choice:
-            self.status.config(text=f"{self.hero_var.get()} · stage {shop.stage or '?'} · {gold} · {len(ranked)} offers",
+            stage = f"{shop.stage or '?'}" + (f"-{shop.sub}" if shop.sub else "")
+            how = (f" · win chance {shop.win_chance * 100:.0f}% (model)" if shop.win_chance is not None
+                   else "" if self.model.ok else " · item records only")
+            self.status.config(text=f"{self.hero_var.get()} · stage {stage} · {gold} · {len(ranked)} offers{how}",
                                fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
         top = ranked[0]
         if top.share <= 0:

@@ -2,6 +2,7 @@ opencv-python-headless
 mss
 numpy
 requests
+lightgbm
 winrt-runtime; sys_platform == "win32"
 winrt-Windows.Media.Ocr; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging; sys_platform == "win32"

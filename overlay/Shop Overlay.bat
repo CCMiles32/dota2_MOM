@@ -6,4 +6,8 @@ if not exist data\base.json (
   python -m pip install -q -r requirements.txt
   python setup_data.py
 )
+python -c "import lightgbm" 2>nul || (
+  echo Installing the model package...
+  python -m pip install -q -r requirements.txt
+)
 start "" pythonw app.py
