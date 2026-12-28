@@ -36,6 +36,7 @@ SETTINGS = HERE / "settings.json"
 HOTKEY_VK, HOTKEY_NAME = 0x77, "F8"
 ITEMS_VK, ITEMS_NAME = 0x78, "F9"
 SOUV_VK, SOUV_NAME = 0x79, "F10"
+MIN_VK, MIN_NAME = 0x76, "F7"
 BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
 MARK_SECONDS = 20
 
@@ -86,6 +87,11 @@ class Overlay:
         bar.pack(fill="x", padx=8, pady=(6, 2))
         title = tk.Label(bar, text="MIDWAY SHOP", bg=BG, fg=GOLD, font=("Segoe UI", 9, "bold"))
         title.pack(side="left")
+        self.small = False
+        self.min_btn = tk.Button(bar, text="–", command=self.toggle_small, bg=BG, fg=FG, bd=0, activebackground=BG,
+                                 activeforeground=GOLD, font=("Segoe UI", 10, "bold"), padx=6)
+        self.min_btn.pack(side="left", padx=(6, 0))
+        self.bar = bar
         tk.Button(bar, text="✕", command=self.quit, bg=BG, fg=MUTED, bd=0, activebackground=BG,
                   activeforeground=RED, font=("Segoe UI", 9)).pack(side="right")
         for w in (bar, title):
@@ -218,7 +224,8 @@ class Overlay:
                 what = b""
             conn.close()
             self.root.after(0, self.read_items if what.startswith(b"items") else
-                            self.read_souvenir if what.startswith(b"souv") else self.suggest)
+                            self.read_souvenir if what.startswith(b"souv") else
+                            self.toggle_small if what.startswith(b"min") else self.suggest)
 
     def _hotkey_loop(self):
         from ctypes import wintypes
@@ -226,12 +233,13 @@ class Overlay:
         ok = bool(user32.RegisterHotKey(None, 1, 0x4000, HOTKEY_VK))  # MOD_NOREPEAT
         ok = bool(user32.RegisterHotKey(None, 2, 0x4000, ITEMS_VK)) or ok
         ok = bool(user32.RegisterHotKey(None, 3, 0x4000, SOUV_VK)) or ok
+        ok = bool(user32.RegisterHotKey(None, 4, 0x4000, MIN_VK)) or ok
         if not ok:
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
             if msg.message == 0x0312:  # WM_HOTKEY
-                self.root.after(0, {2: self.read_items, 3: self.read_souvenir}.get(msg.wParam, self.suggest))
+                self.root.after(0, {2: self.read_items, 3: self.read_souvenir, 4: self.toggle_small}.get(msg.wParam, self.suggest))
 
     def quit(self):
         self._save()
@@ -242,6 +250,19 @@ class Overlay:
         """The second button: only note what you have (HUD items and souvenirs, open augment panel)."""
         self.suggest(mode="items")
 
+    def toggle_small(self):
+        """Shrink the overlay to its title, out of the way during a fight; again to bring it back."""
+        self.small = not self.small
+        if self.small:
+            self.clear_marks()
+            self.root.update_idletasks()
+            w = self.min_btn.winfo_x() + self.min_btn.winfo_width() + 16
+            self.root.geometry(f"{w}x{self.bar.winfo_y() + self.bar.winfo_height() + 4}")
+            self.min_btn.config(text="+")
+        else:
+            self.root.geometry("")  # back to fitting its contents
+            self.min_btn.config(text="–")
+
     def read_souvenir(self):
         """The third button: add the souvenir whose tooltip is open (hover it, then press)."""
         self.suggest(mode="souvenir")
@@ -251,6 +272,8 @@ class Overlay:
             return
         self.busy = True
         self.mode = mode
+        if self.small:
+            self.toggle_small()  # a result is coming: show it
         self.clear_marks()
         self.status.config(text={"items": "Reading your items…", "souvenir": "Reading the souvenir…"}.get(mode, "Reading the shop…"),
                            fg=MUTED)
@@ -640,10 +663,10 @@ def grab_screen(pointer: tuple[int, int], custom_cmd: str | None = None):
 
 def main():
     args = sys.argv[1:]
-    if "--trigger" in args or "--trigger-items" in args or "--trigger-souvenir" in args:
+    if "--trigger" in args or "--trigger-items" in args or "--trigger-souvenir" in args or "--trigger-minimize" in args:
         try:
             with socket.create_connection(("127.0.0.1", TRIGGER_PORT), timeout=2) as c:
-                c.sendall(b"items" if "--trigger-items" in args else b"souv" if "--trigger-souvenir" in args else b"shop")
+                c.sendall(b"items" if "--trigger-items" in args else b"souv" if "--trigger-souvenir" in args else b"min" if "--trigger-minimize" in args else b"shop")
         except OSError:
             print("The overlay is not running.")
             return 1

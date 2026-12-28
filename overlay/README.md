@@ -20,6 +20,7 @@ not send any input to the game.
    **Read hovered souvenir** (**F10**): the name is read from the tooltip text on the right half of the
    screen and added to your list. F10 changes nothing but the souvenir list, and they are kept until "New run".
    Click a "seen ✕" entry under "My items & souvenirs" to drop a wrong one.
+   Press **–** on the overlay or **F7** to shrink it to its title during a fight, and again to bring it back.
 5. Open the shop in a run and press **Shop suggestion** (**F8**). It reads only the shop and scores it
    against what was last noted.
 
@@ -39,6 +40,7 @@ To press the button from a key, bind this command to a key in your desktop's key
     /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger
     /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger-items   (Read my items & augments)
     /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger-souvenir   (Read hovered souvenir)
+    /path/to/overlay/.venv/bin/python /path/to/overlay/app.py --trigger-minimize   (shrink / restore)
 
 Linux notes: the numbers drawn over the shop cannot let clicks through, so clicking one removes them
 (they also clear by themselves after 20 seconds). On Wayland the overlay runs through XWayland, the same
