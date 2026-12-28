@@ -35,6 +35,7 @@ from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
 from damage_value import DamageModel
 from speak import CHEERS, Speaker, sentence
 from state_value import StateModel
+import gsi
 import planner
 
 HERE = Path(__file__).resolve().parent
@@ -276,6 +277,19 @@ class Overlay:
         self.speak_var = tk.BooleanVar(value=bool(self.cfg.get("speak", False)))
         self.cheer_var = tk.BooleanVar(value=bool(self.cfg.get("cheer", False)))
         self.root.after(self._cheer_wait(), self._cheer)
+        # The game link (Valve's Game State Integration): off unless ticked. See gsi.py.
+        self.link_var = tk.BooleanVar(value=bool(self.cfg.get("link", False)))
+        self.link: gsi.Listener | None = None
+        self.link_seen: tuple = ()
+        self.gold_source = ""
+        tk.Checkbutton(self.settings, text="Game link: hero, gold and items from Dota itself", variable=self.link_var, bg=PANEL, fg=FG,
+                       selectcolor="#22252e", activebackground=PANEL, activeforeground=FG, bd=0, highlightthickness=0,
+                       font=(UI, 8), anchor="w", command=self._toggle_link).pack(fill="x", padx=4)
+        self.link_dot = tk.Label(bar, text="", bg=BG, fg=MUTED, font=(UI, 8))
+        self.link_dot.pack(side="left", padx=(8, 0))
+        self.tip.attach(self.link_dot, "The game link. Green: Dota is sending your hero, gold and items. Grey: nothing received lately.")
+        if self.link_var.get():
+            self.root.after(200, lambda: self._start_link(announce=False))
         for text, var in (("Show what was read, over the shop", self.labels_var), ("Read the top pick out loud", self.speak_var),
                           ("Say something encouraging now and then", self.cheer_var)):
             tk.Checkbutton(self.settings, text=text, variable=var, bg=PANEL, fg=FG, selectcolor="#22252e", activebackground=PANEL,
@@ -389,7 +403,7 @@ class Overlay:
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
                         augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
-                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True,
+                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True, link=bool(self.link_var.get()) if hasattr(self, "link_var") else self.cfg.get("link", False),
                         closed=sorted(getattr(self, "closed", self.cfg.get("closed", []))),
                         goals={"hero": self.hero_var.get(), "list": [list(g) for g in getattr(self, "goals", [])],
                                "items": list(getattr(self, "wanted", []))}
@@ -512,12 +526,17 @@ class Overlay:
                 self._note_items(read_hud(frame, self.data, self.lib))
                 return
             shop = read_shop(frame, self.data, self.lib)
-            if shop.inv.hero:  # the hero name printed on the HUD
+            game = self.link.state if self.link is not None and self.link.state.fresh else None
+            if game is not None and any(k == game.hero for k, _ in self.data.heroes):
+                self.hero_var.set(next(n for k, n in self.data.heroes if k == game.hero))  # the game's own word
+            elif shop.inv.hero:  # the hero name printed on the HUD
                 self.hero_var.set(next(n for k, n in self.data.heroes if k == shop.inv.hero))
             hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
             typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
-            self.typed_gold = int(typed) if typed else None
+            # gold: what you typed, else what the game link says, else what was read off the screen
+            self.typed_gold = int(typed) if typed else (game.gold if game is not None else None)
+            self.gold_source = "typed" if typed else ("from the game" if self.typed_gold is not None else "")
             items, souvs = self._owned_sets()
             ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
                            owned_augs=self.augs, use_hud=False, model=self.model, plan=self.current_plan(), damage=self.damage)
@@ -602,6 +621,65 @@ class Overlay:
 
         self.root.after(0, done)
 
+    # ---- the game link ---------------------------------------------------
+    def _start_link(self, announce: bool = True) -> bool:
+        import secrets
+
+        token = self.cfg.get("link_token") or secrets.token_hex(16)
+        self.cfg["link_token"] = token
+        try:
+            where = gsi.install(token)
+        except OSError as exc:
+            self.status.config(text=f"Game link not set up: {exc}.", fg=RED)
+            return False
+        self.link = gsi.Listener(token, keep=HERE / "captures" / "gsi_last.json")
+        if not self.link.start():
+            self.status.config(text=f"Game link could not listen: {self.link.error}", fg=RED)
+            self.link = None
+            return False
+        if announce:
+            self.status.config(text="Game link is on. Add -gamestateintegration to Dota's launch options in Steam, then restart "
+                                    f"Dota. Config file: {where}", fg=GREEN)
+        self.root.after(1000, self._link_tick)
+        return True
+
+    def _toggle_link(self):
+        if self.link_var.get():
+            if not self._start_link():
+                self.link_var.set(False)
+        else:
+            if self.link is not None:
+                self.link.stop()
+                self.link = None
+            removed = gsi.remove()
+            self.link_dot.config(text="")
+            self.status.config(text="Game link is off." + (" Its config file was removed from Dota." if removed else ""), fg=MUTED)
+        self._save()
+
+    def _link_tick(self):
+        """Once a second: take the hero and items the game last sent, if they changed."""
+        if self.link is None:
+            return
+        st = self.link.state
+        self.link_dot.config(text="● game", fg=GREEN if st.fresh else MUTED)
+        seen = (st.hero, tuple(st.items)) if st.fresh else ()
+        if seen and seen != self.link_seen:
+            self.link_seen = seen
+            name = next((n for k, n in self.data.heroes if k == st.hero), None)
+            if name and name != self.hero_var.get():
+                self.hero_var.set(name)
+            is_souv = lambda n: self.inv_names.get(n, ("item",))[0] == "souv"  # noqa: E731
+            souv_of = {internal: display for display, internal in self.data.internal.items() if is_souv(display)}
+            items = [self.data.item_name(k) for k in st.items if k in self.data.items]
+            souvs = [n for n in self.auto if is_souv(n)] + [souv_of[k] for k in st.items if k in souv_of]
+            new = [n for n in dict.fromkeys(items + souvs) if n in self.inv_names]
+            if new != self.auto:
+                self.auto = new
+                self._draw_owned()
+                self._fill_build()
+                self._save()
+        self.root.after(1000, self._link_tick)
+
     def _toggle_settings(self):
         self.settings_open = not self.settings_open
         if self.settings_open:
@@ -672,7 +750,7 @@ class Overlay:
         if choice:
             self.status.config(text=f"{self.hero_var.get()}  ·  choice screen  ·  {len(ranked)} options", fg=MUTED)
         else:
-            gold = (f"{self.typed_gold:,} gold (typed)" if self.typed_gold is not None else
+            gold = (f"{self.typed_gold:,} gold ({self.gold_source or 'typed'})" if self.typed_gold is not None else
                     f"{shop.gold:,} gold" if shop.gold is not None else "gold not read: type it under ⚙")
             stage = f"{shop.stage or '?'}" + (f"-{shop.sub}" if shop.sub else "")
             how = (f"  ·  win chance {shop.win_chance * 100:.0f}% (model)" if shop.win_chance is not None

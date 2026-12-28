@@ -523,5 +523,20 @@ class DamageModelHelperTests(unittest.TestCase):
         self.assertEqual(damage_model.r2(damage_model.np.array([1.0, 2.0, 3.0]), damage_model.np.array([1.0, 2.0, 3.0])), 1.0)
 
 
+class GameLinkTests(unittest.TestCase):
+    def test_parse_takes_hero_gold_and_carried_items_only(self) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "overlay"))
+        import gsi
+
+        st = gsi.parse({"map": {"game_state": "DOTA_GAMERULES_STATE_GAME_IN_PROGRESS"}, "player": {"gold": 1234},
+                        "hero": {"name": "npc_dota_hero_mars"},
+                        "items": {"slot0": {"name": "item_boots"}, "slot1": {"name": "empty"}, "slot7": {"name": "item_blink"},
+                                  "stash0": {"name": "item_branches"}, "teleport0": {"name": "item_tpscroll"}}})
+        self.assertEqual((st.hero, st.gold, st.items, st.in_game), ("npc_dota_hero_mars", 1234, ["item_boots", "item_blink"], True))
+        empty = gsi.parse({"hero": "not a dict", "items": [], "player": {"gold": "x"}})
+        self.assertEqual((empty.hero, empty.gold, empty.items, empty.in_game), ("", None, [], False))
+        self.assertFalse(gsi.parse({"hero": {"name": "npc_dota_hero_mars"}, "map": {"game_state": "DOTA_GAMERULES_STATE_POST_GAME"}}).in_game)
+
+
 if __name__ == "__main__":
     unittest.main()

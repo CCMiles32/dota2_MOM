@@ -129,6 +129,25 @@ The window reads top to bottom like an in-game guide:
 
 Run `python setup_data.py` again whenever you want fresher win-rate data.
 
+## Optional: the game link
+
+By default the overlay only looks at the screen. If you tick **Game link** under the gear, it also takes your
+hero, gold and carried items from Dota itself through Game State Integration (GSI), a feature Valve built
+into the game for companion tools. That removes misread gold and heroes and keeps your items up to date
+without pressing the read button. The shop, souvenirs and augments are still read from the screen.
+
+1. Tick "Game link" under the gear. The overlay writes one file,
+   `gamestate_integration_mom_overlay.cfg`, into Dota's `game/dota/cfg/gamestate_integration` folder.
+2. In Steam, add `-gamestateintegration` to Dota's launch options, then restart Dota.
+3. A "● game" mark beside the title turns green while Dota is sending.
+
+Unticking it removes the file again (`python gsi.py --remove` does the same; `--where` shows the path).
+Dota sends only what you can already see as a player, and only to this machine (127.0.0.1). The overlay
+never reads the game's memory and never sends anything to the game. GSI is Valve's own feature and no ban
+for using it is known to us, but Valve publishes no rule that promises it is allowed, so it stays off
+unless you turn it on. The last message received is kept in `captures/gsi_last.json` for checking what a
+game mode sends.
+
 ## How it works
 
 - **Reading the shop** (`shop.py`): text recognition reads names, prices, your gold and the stage (`ocr.py`:
