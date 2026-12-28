@@ -268,6 +268,41 @@ def advantage_check(test: pd.DataFrame, v_post: np.ndarray, v_pre: np.ndarray, b
     return out, {"all": round(slope, 3), "same_round_and_spend": round(same_spend, 3), "same_round_and_spend_se": round(same_spend_se, 3)}
 
 
+def evidence_and_income(df: pd.DataFrame, X_post, vocab: dict[str, int]) -> dict:
+    """Small tables a planner needs beside the model.
+
+    support: per hero, how many player-runs ever held each item / augment / souvenir (so advice can say how
+             much it rests on).  income: typical gold gained between leaving one shop and entering the next.
+    """
+    from scipy import sparse  # type: ignore[import-not-found]
+
+    n_tok = len(vocab)
+    toks = (X_post[:, X_post.shape[1] - n_tok:] > 0).astype(np.float32).tocsr()
+    run_code, _ = pd.factorize(df["match_id"].to_numpy() * 10 + df["slot"].to_numpy())
+    hero_names = sorted(df["hero_name"].unique())
+    hero_code = df["hero_name"].map({h: i for i, h in enumerate(hero_names)}).to_numpy()
+    n_runs = int(run_code.max()) + 1
+    rows = np.arange(len(df))
+    by_run = sparse.csr_matrix((np.ones(len(df), dtype=np.float32), (run_code, rows)), shape=(n_runs, len(df))) @ toks
+    by_run.data[:] = 1.0  # held at any point in the run
+    run_hero = np.zeros(n_runs, dtype=np.int64)
+    run_hero[run_code] = hero_code
+    by_hero = (sparse.csr_matrix((np.ones(n_runs, dtype=np.float32), (run_hero, np.arange(n_runs))),
+                                 shape=(len(hero_names), n_runs)) @ by_run).toarray()
+    names = [k for k, _ in sorted(vocab.items(), key=lambda kv: kv[1])]
+    support = {h: {names[j]: int(c) for j, c in enumerate(by_hero[i]) if c >= 5} for i, h in enumerate(hero_names)}
+    hero_runs = {h: int((run_hero == i).sum()) for i, h in enumerate(hero_names)}
+
+    d = df[["match_id", "slot", "round_number", "difficulty", "offer_gold_start", "offer_gold_end"]].sort_values(
+        ["match_id", "slot", "round_number"])
+    nxt = d.groupby(["match_id", "slot"])["offer_gold_start"].shift(-1)
+    d = d.assign(income=nxt - d["offer_gold_end"]).dropna(subset=["income"])
+    inc = d.groupby(["difficulty", "round_number"])["income"].agg(["median", "count"]).reset_index()
+    income = {f"{int(r.difficulty)}|{int(r.round_number)}": int(r["median"]) for _, r in inc.iterrows() if r["count"] >= 50}
+    income_any = {str(int(k)): int(v) for k, v in d.groupby("round_number")["income"].median().items()}
+    return {"support": support, "hero_runs": hero_runs, "income": income, "income_any_difficulty": income_any}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data-dir", type=Path, default=REPO_ROOT / "output")
@@ -279,6 +314,8 @@ def main() -> None:
     ap.add_argument("--min-count", type=int, default=30, help="An item/augment/souvenir needs this many rows to get its own input")
     ap.add_argument("--max-batches", type=int, default=None, help="Only use the first N batches (quick runs)")
     ap.add_argument("--no-curve", action="store_true", help="Skip the learning curve")
+    ap.add_argument("--refresh-extras", action="store_true",
+                    help="Only recompute the evidence counts and gold income in an existing state_model.json (no training)")
     args = ap.parse_args()
     out_dir = args.out_dir or (args.data_dir / "model")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -302,6 +339,16 @@ def main() -> None:
     X_pre, _ = featurize(df, "pre", vocab, heroes)
     print(f"{X_post.shape[1]:,} inputs ({len(vocab):,} items, augments and souvenirs) ({time.time() - t0:.0f}s)", flush=True)
     tr, va, te = np.flatnonzero(is_train), np.flatnonzero(is_val), np.flatnonzero(is_test)
+
+    if args.refresh_extras:
+        spec_path = out_dir / "state_model.json"
+        spec = json.loads(spec_path.read_text(encoding="utf-8"))
+        if spec["features"] != feature_names(vocab):
+            raise SystemExit("The saved model was trained with different inputs: retrain instead of --refresh-extras.")
+        spec.update(evidence_and_income(df, X_post, vocab))
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        print(f"Updated {spec_path} ({time.time() - t0:.0f}s)", flush=True)
+        return
 
     # Baseline: how the run was going before the shop, ignoring the build.
     base = fit(X_pre[tr][:, :N_BASE], y[tr], X_pre[va][:, :N_BASE], y[va], args.max_rounds)
@@ -343,6 +390,7 @@ def main() -> None:
                     for r in typical.itertuples(index=False) for r in [pd.Series(r._asdict())]},
         "typical_all": [None if pd.isna(v) else float(v) for v in df[UNSEEN].median()],
         "results": results,
+        **evidence_and_income(df, X_post, vocab),
     }
     (out_dir / "state_model.json").write_text(json.dumps(spec), encoding="utf-8")
     print(f"Wrote {out_dir / 'state_model.txt'} and state_model.json ({time.time() - t0:.0f}s)", flush=True)

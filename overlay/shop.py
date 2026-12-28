@@ -50,6 +50,7 @@ class Offer:
     aug_internal: str = ""  # the same augment under the project's internal name
     model: float | None = None  # win-chance change from the state-value model, in points
     record: float = 0.0  # the value from item records alone, kept for comparison
+    plan: str = ""  # why this offer is part of the player's plan, if it is
     aug_wpa: float | None = None
     curse: str = ""  # Eldritch penalty attached to an item
     own_wpa: float = 0.0  # the offer's own record, before build-path adjustments
@@ -71,6 +72,7 @@ class Shop:
     tip_souvs: list = field(default_factory=list)  # souvenirs named in an open tooltip
     sub: int | None = None  # the stage about to start within the act ("UP NEXT: STAGE 1-2" -> 2)
     win_chance: float | None = None  # the model's chance of winning from here, before buying
+    advice: str = ""  # save-gold advice from the plan
     is_shop: bool = False
 
 
@@ -501,7 +503,7 @@ UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less 
 
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
           gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None,
-          owned_augs: dict[str, str] | None = None, use_hud: bool = True, model=None) -> list[Offer]:
+          owned_augs: dict[str, str] | None = None, use_hud: bool = True, model=None, plan=None) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
@@ -606,7 +608,7 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
         o.record = o.value
         o.affordable = gold is None or (o.price or 0) <= gold
     if model is not None and model.ok and gold is not None:
-        _apply_model(shop, data, model, hero, diff, act, rnd, gold, owned_items, owned_souvs, owned_augs, cards)
+        _apply_model(shop, data, model, hero, diff, act, rnd, gold, owned_items, owned_souvs, owned_augs, cards, plan)
     buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]
     total = sum(max(0.0, o.value) for o in buyable if o.affordable)
     for o in shop.offers:
@@ -631,9 +633,17 @@ def shop_round(act: int, sub: int | None) -> int:
 
 
 def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: int, rnd: int | None, gold: int,
-                 owned_items: set[str], owned_souvs: set[int], owned_augs: dict[str, str], cards: dict) -> None:
-    """Replace each offer's value with the state-value model's: win chance after buying minus after passing."""
+                 owned_items: set[str], owned_souvs: set[int], owned_augs: dict[str, str], cards: dict, plan=None) -> None:
+    """Replace each offer's value with the state-value model's: win chance after buying minus after passing.
+
+    With a plan (see planner.py) the purchase is judged as if the chosen souvenirs and ability augments
+    were already held, offers that are part of the plan count more, and an offer that would stop you
+    affording a plan item next shop counts less.
+    """
     from state_value import Holding
+
+    if plan is not None and (plan.hero != hero or not plan.goals):
+        plan = None
 
     digits = re.match(r"\d+", diff or "")
     difficulty = int(digits.group()) if digits else 5  # "All": the difficulty most matches were played on
@@ -645,6 +655,9 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
     for internal in owned_augs:
         base.augs[internal] = base.augs.get(internal, 0.0) + 1.0
     base.souvs = {data.internal[data.S[s]] for s in owned_souvs if data.S[s] in data.internal}
+    shown = base  # what the win chance in the header is for: what you really hold
+    if plan is not None:
+        base = plan.imagine(model, base)
     todo: list[tuple[Offer, object]] = []
     for o in shop.offers:
         if o.kind == "card" or o.owned or not o.price:
@@ -680,11 +693,55 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
         todo.append((o, h))
     if not todo:
         return
-    shop.win_chance = model.win_chance(hero, difficulty, rnd, act, base)
+    shop.win_chance = model.win_chance(hero, difficulty, rnd, act, shown)
     for (o, _), gain in zip(todo, model.gains(hero, difficulty, rnd, act, base, [h for _, h in todo])):
         o.model = round(gain, 2)
         o.value = o.model
         o.why = "; ".join(x for x in (f"model {o.model:+.1f}", o.why) if x)
+    if plan is not None:
+        _apply_plan(shop, data, model, plan, difficulty, rnd, gold, cards)
+
+
+def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: int, gold: int, cards: dict) -> None:
+    from planner import DELAY_PENALTY, PLAN_BONUS, parts_of
+
+    targets = {k: data.item_name(k) for k, _, _ in plan.targets}
+    steps = {part: name for k, name in targets.items() for part in parts_of(data, k)}
+    goal_souvs = {data.S[s] for s in range(len(data.S)) if data.internal.get(data.S[s]) in plan.souvs} if plan.souvs else set()
+    for o in shop.offers:
+        if o.kind == "card" or o.owned:
+            continue
+        card = cards.get(o.column) if o.kind == "comp" else None
+        what = ""
+        if o.key in targets:
+            what = f"in your plan: {targets[o.key]}"
+        elif card is not None and card.key in targets:
+            what = f"in your plan: toward {targets[card.key]}"
+        elif o.key in steps:
+            what = f"in your plan: a part of {steps[o.key]}"
+        elif o.aug_internal and o.aug_internal.lower() in plan.aug_names:
+            what = "in your plan: augment for what you are building"
+        elif o.kind == "souv" and o.name in goal_souvs:
+            what = "in your plan: the souvenir you chose"
+        if what:
+            o.plan = what
+            if o.value > 0:
+                o.value = round(o.value * PLAN_BONUS, 2)
+            o.why = "; ".join(x for x in (what, o.why) if x)
+    # Saving: a plan item is on sale but out of reach now, and within reach next shop if the gold is kept.
+    income = model.spec.get("income", {}).get(f"{difficulty}|{rnd}") or model.spec.get("income_any_difficulty", {}).get(str(rnd)) or 0
+    waiting = [c for c in cards.values() if c.key in targets and c.price and gold < c.price <= gold + income]
+    if not waiting:
+        return
+    card = min(waiting, key=lambda c: c.price)
+    shop.advice = (f"{card.name} is in your plan and {card.price - gold:,} gold short. About {income:,} gold comes before "
+                   f"the next shop: pin it, and only buy what leaves you able to afford it.")
+    for o in shop.offers:
+        if o.kind == "card" or o.owned or not o.price or o.price > gold or o.plan or o.value <= 0:
+            continue
+        if gold - o.price + income < card.price:
+            o.value = round(o.value * DELAY_PENALTY, 2)
+            o.why = "; ".join(x for x in (f"would delay {card.name}", o.why) if x)
 
 
 def score_choices(shop: Shop, data: MomData, hero: str, diff: str, owned_souvs: set[int]) -> list[Offer]:

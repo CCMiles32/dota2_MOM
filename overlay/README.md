@@ -72,6 +72,14 @@ land off target; the list in the overlay is still right.
   purchases of the same size matched real results at 0.92 of their rated size. It learns from what players
   did, so it cannot rate things nobody bought, and an offer it does not know falls back to the item record.
   Pick a difficulty in the overlay for the model to use ("All" is treated as difficulty 5).
+- **Build around**: open "Build around" and pick abilities and souvenirs for your hero. The model imagines
+  you already holding them (the souvenir and its augments, the ability's augments) and lists the six items
+  that raise your win chance most from there, with how much of each is due to your choice and how many
+  recorded runs the choice rests on. Shop suggestions are then judged the same way: offers that are a target
+  item, a part of one, or an augment for what you chose count 1.5 times as much. When a target item is on
+  sale just out of reach and the gold that typically arrives before the next shop would cover it, a SAVE
+  line says so and purchases that would put it out of reach are marked down. The weights are set by hand,
+  and the save advice assumes the item is still there next shop, which is why it tells you to pin it.
 - **Recorded pairings**: when context data is available, each offer is adjusted by how it did in matches
   where the player already held each thing you own (an item or a souvenir), for your hero when there are
   enough games and across all heroes otherwise. The list shows each adjustment and how many offers it

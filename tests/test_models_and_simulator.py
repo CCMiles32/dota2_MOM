@@ -489,5 +489,25 @@ class StateModelHelperTests(unittest.TestCase):
         self.assertEqual((post[0, tok("souv:relic_y")], pre[0, tok("souv:relic_y")]), (1.0, 1.0))
 
 
+class PlannerTests(unittest.TestCase):
+    def test_augments_are_grouped_by_ability(self) -> None:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "overlay"))
+        try:
+            import planner
+        except ImportError as exc:  # the overlay needs numpy only; anything else missing is a real failure
+            self.skipTest(str(exc))
+        pre = "aug:item_dark_carnival_affix_"
+
+        class Fake:
+            spec = {"features": ["gold", pre + "mars_spear_dc_damage", pre + "mars_spear_dc_level", pre + "mars_bulwark_dc_level",
+                                 pre + "sniper_take_aim_level", pre + "sniper_take_aim_attack_range",
+                                 pre + "sniper_keen_scope_bonus_damage_for_range", pre + "relic_veil_of_avernus_barrier"]}
+
+        self.assertEqual({k: len(v) for k, v in planner.abilities(Fake, "npc_dota_hero_mars").items()}, {"bulwark": 1, "spear": 2})
+        self.assertEqual(sorted(planner.abilities(Fake, "npc_dota_hero_sniper")), ["keen_scope", "take_aim"])
+        self.assertEqual(planner.souvenir_augments(Fake, "item_dark_carnival_relic_veil_of_avernus"),
+                         ["item_dark_carnival_affix_relic_veil_of_avernus_barrier"])
+
+
 if __name__ == "__main__":
     unittest.main()

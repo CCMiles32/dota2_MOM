@@ -31,6 +31,7 @@ from icons import IconLib
 from mom_data import MomData
 from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
 from state_value import StateModel
+import planner
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / "settings.json"
@@ -177,6 +178,28 @@ class Overlay:
         self.chips.pack(fill="x", pady=(3, 0))
         self._draw_owned()
 
+        # Build around: abilities and souvenirs you choose; the model turns them into target items.
+        saved = self.cfg.get("goals") or {}
+        self.goals: list[tuple[str, str]] = [tuple(g) for g in saved.get("list", [])] if saved.get("hero") == self.hero_var.get() else []
+        self.plan = None
+        self.plan_key = None
+        self.plan_open = False
+        self.plan_btn = tk.Button(root, text="", command=self._toggle_plan, bg="#22252e", fg=FG, bd=0,
+                                  activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
+        self.plan_btn.pack(fill="x", padx=8, pady=(0, 4))
+        self.plan_frame = tk.Frame(root, bg=BG)
+        pick = tk.Frame(self.plan_frame, bg=BG)
+        pick.pack(fill="x")
+        self.goal_var = tk.StringVar()
+        self.goal_box = ttk.Combobox(pick, textvariable=self.goal_var, values=[], width=28, state="readonly")
+        self.goal_box.pack(side="left")
+        self.goal_box.bind("<<ComboboxSelected>>", lambda e: self._add_goal())
+        self.plan_body = tk.Frame(self.plan_frame, bg=BG)
+        self.plan_body.pack(fill="x", pady=(3, 0))
+        self.hero_var.trace_add("write", lambda *a: self.root.after(0, self._hero_changed))
+        self.diff_var.trace_add("write", lambda *a: self.root.after(0, self._draw_plan))
+        self._draw_plan()
+
         self.build_open = False
         self.build_btn = tk.Button(root, text="Best build ▸", command=self._toggle_build, bg="#22252e", fg=FG, bd=0,
                                    activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
@@ -205,6 +228,8 @@ class Overlay:
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
                         augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
                         seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True,
+                        goals={"hero": self.hero_var.get(), "list": [list(g) for g in getattr(self, "goals", [])]}
+                        if hasattr(self, "goals") else self.cfg.get("goals", {}),
                         labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
@@ -329,7 +354,7 @@ class Overlay:
             self.typed_gold = int(typed) if typed else None
             items, souvs = self._owned_sets()
             ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
-                           owned_augs=self.augs, use_hud=False, model=self.model)
+                           owned_augs=self.augs, use_hud=False, model=self.model, plan=self.current_plan())
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -449,6 +474,9 @@ class Overlay:
         else:
             tk.Label(self.result, text=f"{'TAKE' if choice else 'BUY'}  {top.name}", bg=BG, fg=GREEN,
                      font=("Segoe UI", 13, "bold"), wraplength=300, justify="left").pack(anchor="w")
+        if shop.advice:
+            tk.Label(self.result, text="SAVE: " + shop.advice, bg=BG, fg=GOLD, font=("Segoe UI", 9, "bold"), wraplength=300,
+                     justify="left").pack(anchor="w", pady=(0, 2))
         for o in ranked:
             line = tk.Frame(self.result, bg=BG)
             line.pack(fill="x", pady=1)
@@ -474,6 +502,87 @@ class Overlay:
         self._mark(ranked, top, origin)
 
     # ---- what you own -----------------------------------------------------
+    # ---- build around ----------------------------------------------------
+    def _difficulty(self) -> int:
+        key = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
+        digits = "".join(ch for ch in key.split("-")[0] if ch.isdigit())
+        return int(digits) if digits else 5
+
+    def _hero_key(self) -> str:
+        return next(k for k, n in self.data.heroes if n == self.hero_var.get())
+
+    def current_plan(self):
+        """The plan for the goals picked, made again only when the hero, difficulty, goals or items change."""
+        if not self.goals or not self.model.ok:
+            self.plan, self.plan_key = None, None
+            return None
+        items = self._owned_sets()[0]
+        key = (self._hero_key(), self._difficulty(), tuple(self.goals), tuple(sorted(items)))
+        if key != self.plan_key:
+            self.plan = planner.make_plan(self.model, self.data, key[0], key[1], self.goals, items)
+            self.plan_key = key
+        return self.plan
+
+    def _hero_changed(self):
+        if getattr(self, "_goal_hero", None) not in (None, self.hero_var.get()):
+            self.goals = []  # abilities belong to a hero
+        self._draw_plan()
+
+    def _toggle_plan(self):
+        self.plan_open = not self.plan_open
+        if self.plan_open:
+            self.plan_frame.pack(fill="x", padx=8, pady=(0, 6), after=self.plan_btn)
+        else:
+            self.plan_frame.pack_forget()
+        self._draw_plan()
+
+    def _add_goal(self):
+        goal = self.goal_choices.get(self.goal_var.get())
+        self.goal_var.set("")
+        if goal and goal not in self.goals:
+            self.goals.append(goal)
+        self._draw_plan()
+        self._save()
+
+    def _drop_goal(self, goal):
+        self.goals.remove(goal)
+        self._draw_plan()
+        self._save()
+
+    def _draw_plan(self):
+        self._goal_hero = self.hero_var.get()
+        self.plan_btn.config(text=f"Build around ({len(self.goals)}) " + ("▾" if self.plan_open else "▸"))
+        if not self.plan_open:
+            return
+        for w in self.plan_body.winfo_children():
+            w.destroy()
+        if not self.model.ok:
+            tk.Label(self.plan_body, text=f"Needs the model: {self.model.why_not}.", bg=BG, fg=RED, font=("Segoe UI", 8),
+                     wraplength=290, justify="left").pack(anchor="w")
+            return
+        self.goal_choices = planner.goal_choices(self.model, self.data, self._hero_key())
+        self.goal_box.config(values=list(self.goal_choices))
+        labels = {g: lab for lab, g in self.goal_choices.items()}
+        if not self.goals:
+            tk.Label(self.plan_body, text="Pick an ability or souvenir to build around. Suggestions then favour what goes with it.",
+                     bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
+            return
+        for g in self.goals:
+            tk.Button(self.plan_body, text=f"{labels.get(g, g[1])} ✕", command=lambda g=g: self._drop_goal(g), bg="#2b2f3a",
+                      fg=GOLD, bd=0, font=("Segoe UI", 8), padx=4, anchor="w").pack(anchor="w", pady=1)
+        plan = self.current_plan()
+        if plan is None:
+            return
+        tk.Label(self.plan_body, text="TARGET ITEMS", bg=BG, fg=GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+        for key, gain, extra in plan.targets:
+            line = tk.Frame(self.plan_body, bg=BG)
+            line.pack(fill="x")
+            tk.Label(line, text=f"{gain:+.1f}", bg=BG, fg=GREEN, width=5, anchor="e", font=("Consolas", 9)).pack(side="left")
+            note = f"  ({extra:+.1f} from your plan)" if abs(extra) >= 0.3 else ""
+            tk.Label(line, text=self.data.item_name(key) + note, bg=BG, fg=FG, font=("Segoe UI", 9), anchor="w").pack(side="left", padx=4)
+        for text in plan.evidence:
+            tk.Label(self.plan_body, text=text, bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
+
     def _toggle_inv(self):
         self.inv_open = not self.inv_open
         if self.inv_open:

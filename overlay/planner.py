@@ -1,0 +1,169 @@
+"""Build around something: pick abilities and souvenirs, get the items that go best with them.
+
+The state-value model can score any imagined situation, so a plan is made by imagining the hero already
+holding what was chosen (the souvenir and its augments, the ability's augments) and asking which items
+raise the win chance most from there. Items are picked one at a time, each given the ones before it, so
+the list works as a set rather than six separate favourites.
+
+A goal is ("ability", key) or ("souv", internal souvenir name).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from state_value import Holding, StateModel
+
+AFFIX = "item_dark_carnival_affix_"
+RELIC = "item_dark_carnival_relic_"
+PLAN_ROUND, PLAN_ACT = 12, 3  # the plan is judged late in the run, when a build is complete
+ABILITY_LEVEL = 2.0  # an ability you build around is imagined with each of its augments at this level
+TARGET_ITEMS = 6
+SYNERGY_WEIGHT = 1.5  # how much extra an item counts for going better with the plan than without it
+PLAN_BONUS = 1.5  # shop offers that are part of the plan count this much more
+DELAY_PENALTY = 0.3  # an offer that would stop you affording a plan item next shop keeps this share of its value
+
+
+def hero_short(hero: str) -> str:
+    return hero.replace("npc_dota_hero_", "")
+
+
+def abilities(model: StateModel, hero: str) -> dict[str, list[str]]:
+    """The hero's abilities that have augments, each with its augment names (internal)."""
+    prefix = AFFIX + hero_short(hero) + "_"
+    rests = {f[4:][len(prefix):]: f[4:] for f in model.spec["features"] if f.startswith("aug:" + prefix)}
+    if not rests:
+        return {}
+    known = {r.split("_dc_")[0] for r in rests if "_dc_" in r} | {r[: -len("_level")] for r in rests if r.endswith("_level")}
+    out: dict[str, list[str]] = {}
+    for rest, full in rests.items():
+        base = rest.split("_dc_")[0] if "_dc_" in rest else None
+        if base is None:
+            fits = [k for k in known if rest == k or rest.startswith(k + "_")]
+            if fits:
+                base = max(fits, key=len)
+            else:
+                parts = rest.split("_")
+                base = "_".join(parts[:2]) if len(parts) >= 3 else parts[0]
+        out.setdefault(base.removesuffix("_dc"), []).append(full)
+    return dict(sorted(out.items()))
+
+
+def souvenir_augments(model: StateModel, souv: str) -> list[str]:
+    """Augments that belong to a souvenir (named after it)."""
+    stem = AFFIX + "relic_" + souv.replace(RELIC, "") + "_"
+    return [f[4:] for f in model.spec["features"] if f.startswith("aug:" + stem)]
+
+
+def label(key: str) -> str:
+    return key.replace("_", " ").title()
+
+
+@dataclass
+class Plan:
+    hero: str = ""
+    goals: list[tuple[str, str]] = field(default_factory=list)
+    # (item key, win-chance points it adds with the plan held, how much of that is because of the plan)
+    targets: list[tuple[str, float, float]] = field(default_factory=list)
+    aug_names: set[str] = field(default_factory=set)  # augments that are part of the plan (lower case)
+    souvs: set[str] = field(default_factory=set)
+    evidence: list[str] = field(default_factory=list)
+
+    def imagine(self, model: StateModel, h: Holding) -> Holding:
+        """`h` with the chosen souvenirs and ability augments added, where they are not held already."""
+        out = h.copy()
+        ab = abilities(model, self.hero)
+        for kind, key in self.goals:
+            if kind == "souv":
+                out.souvs.add(key)
+                for a in souvenir_augments(model, key):
+                    out.augs.setdefault(a, 1.0)
+            else:
+                for a in ab.get(key, []):
+                    out.augs[a] = max(out.augs.get(a, 0.0), ABILITY_LEVEL)
+        return out
+
+
+def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[tuple[str, str]],
+              owned_items: set[str] | None = None) -> Plan:
+    plan = Plan(hero=hero, goals=list(goals))
+    if not model.ok or not goals:
+        return plan
+    ab = abilities(model, hero)
+    support = (model.spec.get("support") or {}).get(hero, {})
+    runs = (model.spec.get("hero_runs") or {}).get(hero, 0)
+    for kind, key in goals:
+        if kind == "souv":
+            plan.souvs.add(key)
+            plan.aug_names |= {a.lower() for a in souvenir_augments(model, key)}
+            n = support.get("souv:" + key, 0)
+            plan.evidence.append(f"{data_name(data, key)}: held in {n:,} of {runs:,} recorded runs on this hero")
+        else:
+            plan.aug_names |= {a.lower() for a in ab.get(key, [])}
+            n = max((support.get("aug:" + a, 0) for a in ab.get(key, [])), default=0)
+            plan.evidence.append(f"{label(key)}: its augments were held in up to {n:,} of {runs:,} recorded runs")
+    # Finished items the model knows; plain parts are left out, they are steps toward something.
+    cands = [k for k, rec in data.items.items() if rec.get("r") != "base" and model.knows("item", k)]
+    state = plan.imagine(model, Holding(gold=0.0))
+    for k in owned_items or ():
+        if k in data.items and data.items[k].get("r") != "base":
+            state.add_item(k, float(data.items[k].get("c") or 0))
+    plain = Holding(gold=0.0)  # the same items without the plan, to see what the plan changes
+    for k, n in state.items.items():
+        plain.add_item(k, float(data.items[k].get("c") or 0) * n)
+
+    def with_each(base: Holding, pool: list[str]) -> list[Holding]:
+        out = []
+        for k in pool:
+            h = base.copy()
+            h.add_item(k, float(data.items[k].get("c") or 0))
+            out.append(h)
+        return out
+
+    for _ in range(TARGET_ITEMS):
+        pool = [k for k in cands if k not in state.items]
+        after, after_plain = with_each(state, pool), with_each(plain, pool)
+        gains = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
+        without = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, plain, after_plain)
+        best = max(range(len(pool)), key=lambda i: gains[i] + SYNERGY_WEIGHT * (gains[i] - without[i]))
+        if gains[best] <= 0:
+            break
+        plan.targets.append((pool[best], round(gains[best], 2), round(gains[best] - without[best], 2)))
+        state, plain = after[best], after_plain[best]
+    return plan
+
+
+
+def data_name(data, souv_internal: str) -> str:
+    for display, internal in data.internal.items():
+        if internal == souv_internal:
+            return display
+    return label(souv_internal.replace(RELIC, ""))
+
+
+def goal_choices(model: StateModel, data, hero: str) -> dict[str, tuple[str, str]]:
+    """What can be picked for this hero, as label -> goal."""
+    out: dict[str, tuple[str, str]] = {}
+    if not model.ok:
+        return out
+    for key in abilities(model, hero):
+        out["Ability: " + label(key)] = ("ability", key)
+    support = (model.spec.get("support") or {}).get(hero, {})
+    souvs = sorted((f[5:] for f in model.spec["features"] if f.startswith("souv:" + RELIC)), key=lambda s: data_name(data, s))
+    for s in souvs:
+        if support.get("souv:" + s, 0) >= 5:
+            out["Souvenir: " + data_name(data, s)] = ("souv", s)
+    return out
+
+
+def parts_of(data, target: str, depth: int = 3) -> set[str]:
+    """Every item that is a step toward `target` (its parts, and their parts)."""
+    out: set[str] = set()
+    if depth <= 0 or target not in data.items:
+        return out
+    for option in data.items[target].get("rec") or []:
+        for part in option:
+            if part not in out:
+                out.add(part)
+                out |= parts_of(data, part, depth - 1)
+    return out
