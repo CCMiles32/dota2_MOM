@@ -71,7 +71,7 @@ def install(token: str, port: int = PORT) -> Path:
     folder = cfg / "gamestate_integration"
     folder.mkdir(exist_ok=True)
     path = folder / CFG_NAME
-    path.write_text(f'''"Midway of Madness shop overlay"
+    text = f'''"Midway of Madness shop overlay"
 {{
     "uri"           "http://127.0.0.1:{port}/"
     "timeout"       "5.0"
@@ -92,7 +92,11 @@ def install(token: str, port: int = PORT) -> Path:
         "items"     "1"
     }}
 }}
-''', encoding="utf-8")
+'''
+    # Dota reads this file only when it starts, so leave it alone when nothing changed: its date then
+    # shows whether it was there before the game was last started.
+    if not path.exists() or path.read_text(encoding="utf-8", errors="ignore") != text:
+        path.write_text(text, encoding="utf-8")
     return path
 
 
