@@ -16,8 +16,9 @@ not send any input to the game.
 4. Press **Read my items & augments** (**F9**) whenever what you hold changes. It notes the hero, items and
    souvenirs on the HUD, and the augments listed in an open item augment panel. It is kept until you press
    it again or "New run".
-   Souvenirs noted earlier are kept, because their HUD picture is hidden while they are on cooldown.
-   If one is missed, hover it so its tooltip shows and press **Read hovered souvenir** (**F10**).
+   Souvenirs are not read from their pictures. Hover each one so its tooltip shows and press
+   **Read hovered souvenir** (**F10**): the name is read from the tooltip text on the right half of the
+   screen and added to your list. F10 changes nothing but the souvenir list, and they are kept until "New run".
    Click a "seen ✕" entry under "My items & souvenirs" to drop a wrong one.
 5. Open the shop in a run and press **Shop suggestion** (**F8**). It reads only the shop and scores it
    against what was last noted.

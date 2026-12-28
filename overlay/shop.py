@@ -115,7 +115,7 @@ def read_hud(bgr: np.ndarray, data: MomData, lib: IconLib, lines: list | None = 
     shop.lines = lines if lines is not None else _pooled_lines(bgr, (1.0, 1.3))
     shop.inv = read_inventory(bgr, shop.lines, data, lib, _SOUV_LIB[1])
     shop.owned_augs = _read_augment_totals(shop.lines)
-    shop.tip_souvs = _read_souvenir_tooltip(shop.lines, data)
+    shop.tip_souvs = _read_souvenir_tooltip([ln for ln in shop.lines if ln.x > bgr.shape[1] / 2], data)
     return shop
 
 
@@ -327,6 +327,12 @@ def _add_missing_totals(bgr: np.ndarray, lines: list, totals: list, data: MomDat
         text = f"TOTAL: {max(set(votes), key=votes.count)}" if votes else "TOTAL"
         out.append(ocr.Line(text, ln.cx - 0.15 * unit, row, 0.3 * unit, h))
     return sorted(out, key=lambda t: t.cx)
+
+
+def read_souvenir_text(bgr: np.ndarray, data: MomData) -> list[int]:
+    """Souvenirs named in a tooltip on the right half of the screen (where the HUD shows them). Text only."""
+    half = bgr[:, bgr.shape[1] // 2 :]
+    return _read_souvenir_tooltip(_pooled_lines(half, (1.0, 1.3, 0.8)), data)
 
 
 def _read_souvenir_tooltip(lines: list, data: MomData) -> list[int]:

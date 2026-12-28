@@ -29,7 +29,7 @@ import numpy as np
 
 from icons import IconLib
 from mom_data import MomData
-from shop import Offer, Shop, read_hud, read_shop, score
+from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / "settings.json"
@@ -144,6 +144,9 @@ class Overlay:
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
         # Read from the screen by the "Read my items" button; kept until it is pressed again or "New run".
         self.auto: list[str] = [n for n in self.cfg.get("seen", []) if n in self.inv_names]
+        if not self.cfg.get("souv_text"):  # souvenirs saved by the old picture matching may be wrong: drop them once
+            self.auto = [n for n in self.auto if self.inv_names[n][0] != "souv"]
+            self.cfg["souv_text"] = True
         # Augments on your items, read whenever the item augment panel is open: internal name -> label
         self.augs: dict[str, str] = dict(self.cfg.get("augs", {}))
         self.inv_open = False
@@ -193,7 +196,7 @@ class Overlay:
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
                         owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
                         augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))),
-                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))),
+                        seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True,
                         labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
@@ -286,8 +289,11 @@ class Overlay:
         if not self.demo:
             self._keep_capture(frame)
         try:
-            if self.mode in ("items", "souvenir"):
-                self._note_items(read_hud(frame, self.data, self.lib), only_tooltip=self.mode == "souvenir")
+            if self.mode == "souvenir":
+                self._note_souvenir(read_souvenir_text(frame, self.data))
+                return
+            if self.mode == "items":
+                self._note_items(read_hud(frame, self.data, self.lib))
                 return
             shop = read_shop(frame, self.data, self.lib)
             if shop.inv.hero:  # the hero name printed on the HUD
@@ -309,6 +315,32 @@ class Overlay:
         finally:
             self.busy = False
 
+    def _note_souvenir(self, sidxs: list[int]):
+        """F10: add the souvenir named in the open tooltip. Touches nothing but the souvenir list."""
+        names = [self.data.S[s] for s in sidxs]
+        new = [n for n in names if n not in self.auto and n not in self.owned]
+        self.auto += new
+        if not names:
+            text, ok = "No souvenir tooltip found. Hover a souvenir, then press.", False
+        elif new:
+            text, ok = "Souvenir added: " + ", ".join(new), True
+        else:
+            text, ok = "Already noted: " + ", ".join(names), True
+        if self.demo:
+            print(f"demo souvenir: {text} | {self.auto}", flush=True)
+
+        def done():
+            self.status.config(text=text, fg=GREEN if ok else RED)
+            if not self.inv_open:
+                self._toggle_inv()
+            self._draw_owned()
+            self._fill_build()
+            self._save()
+            if self.demo:
+                self.root.after(900, self._demo_snapshot)
+
+        self.root.after(0, done)
+
     def _note_items(self, hud: Shop, only_tooltip: bool = False):
         """Store what the screen shows you have. Runs on the worker thread; the window is updated after."""
         if hud.inv.hero:
@@ -325,7 +357,8 @@ class Overlay:
                 parts.append("souvenir: " + ", ".join(tips))
             self.auto = [n for n in self.auto if not is_souv(n)] + list(dict.fromkeys(souvs + tips))
         elif hud.inv.seen:
-            souvs = list(dict.fromkeys(souvs + [self.data.S[s] for s in hud.inv.souvenirs] + tips))
+            # Souvenirs are only ever taken from tooltip text; the HUD pictures are too easy to mistake.
+            souvs = list(dict.fromkeys(souvs + tips))
             self.auto = [self.data.item_name(k) for k in hud.inv.items] + souvs
             parts += [f"{len(hud.inv.items)} item" + ("" if len(hud.inv.items) == 1 else "s"),
                       f"{len(souvs)} souvenir" + ("" if len(souvs) == 1 else "s")]
