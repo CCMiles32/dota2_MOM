@@ -65,13 +65,14 @@ The window reads top to bottom like an in-game guide:
   100. "Show all" lists every offer on one line each. Rest the pointer on a picture for the full reasons.
   Items that come with an augment say which one and its rarity; items carrying an Eldritch penalty say so.
   Things you already own are listed separately and get no points.
-- **Build path**: a row of item pictures, always in view. Items you have finished carry a tick; the numbered
-  ones are what to aim for next, in order; a gold bar marks one that is on sale in the shop just read. Click a
-  picture to see its parts, which of them you hold, and which are in this shop.
-- **Pick items**: the button beside BUILD PATH lists every item you could aim for with the win chance it
+- **Every section folds.** Click a heading (Suggestion, Also good, Augments in this shop, Your build, You
+  hold) to fold it to one line or open it again; the overlay remembers which are folded. Folded, the
+  suggestion shows just the item names.
+- **Your build**: the abilities and souvenirs you build around, and each item you starred with its parts:
+  which you hold (tick) and which are on sale in the shop just read (gold bar).
+- **Pick items**: the button beside YOUR BUILD lists every item you could aim for with the win chance it
   adds for you (given your hero, what you hold and what you build around), best first and coloured by size.
-  Type to find one; click to put it in your build or take it out. Your picks lead the path with a star, the
-  model fills the other places, and shop suggestions favour your picks and their parts. Each number judges
+  Type to find one; click to put it in your build or take it out. Your picks are listed under Your build with their parts, and shop suggestions favour them. Each number judges
   the item on its own, so they compare items but do not add up.
 - **You hold**: pictures of your items, then your souvenirs and augments in words. "edit" lets you add or
   remove by hand; "new run" clears everything.
@@ -97,7 +98,7 @@ The window reads top to bottom like an in-game guide:
   purchases of the same size matched real results at 0.92 of their rated size. It learns from what players
   did, so it cannot rate things nobody bought, and an offer it does not know falls back to the item record.
   Pick a difficulty in the overlay for the model to use ("All" is treated as difficulty 5).
-- **Build around**: in the box beside BUILD PATH, pick abilities and souvenirs for your hero. With nothing
+- **Build around**: in the box beside YOUR BUILD, pick abilities and souvenirs for your hero. With nothing
   picked the path is the model's best build for the hero. With something picked, the model imagines
   you already holding it (the souvenir and its augments, the ability's augments) and the path becomes the
   items that raise your win chance most from there, with how much of each is due to your choice and how many
