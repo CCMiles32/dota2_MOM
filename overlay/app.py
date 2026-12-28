@@ -826,17 +826,18 @@ class Overlay:
             rarity = (o.aug_rarity.lower() if o.aug_rarity else f"level {o.aug_level}")
             where = "sold alone" if o.kind == "aug" else f"on {o.name}"
             can = o.owned or o.affordable
-            short = name if fits else f"{name}  ({rarity}, {where.replace('on ', '')})"
-            tk.Label(row, text=("★ " if fits else "") + short, bg=bg, fg=GOLD if fits else MUTED, font=(UI, 9, "bold") if fits else (UI, 8),
-                     anchor="w", wraplength=WIDTH - 60, justify="left").grid(row=0, column=0, sticky="w")
-            tk.Label(row, text=f"{o.price:,}" if o.price else "", bg=bg, fg=GOLD if can else RED, font=(UI, 9)).grid(row=0, column=1, sticky="e")
+            # the item it comes on, or the augment tile when it is sold alone
+            pic = tk.Label(row, image=self._offer_pic(o, 34, dim=not can), bg=bg, bd=0)
+            pic.grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, 6), pady=1)
+            tk.Label(row, text=("★ " if fits else "") + name, bg=bg, fg=GOLD if fits else FG, font=(UI, 9, "bold") if fits else (UI, 9),
+                     anchor="w", wraplength=WIDTH - 100, justify="left").grid(row=0, column=1, sticky="w")
+            tk.Label(row, text=f"{o.price:,}" if o.price else "", bg=bg, fg=GOLD if can else RED, font=(UI, 9)).grid(
+                row=0, column=2, sticky="ne")
             note = f"{rarity}  ·  {where}" + (f"  ·  {fits}" if fits else "") + ("" if can else "  ·  can't afford")
-            if fits:  # the ones that suit your build get a second line; the rest stay on one
-                tk.Label(row, text=note, bg=bg, fg=MUTED, font=(UI, 8), anchor="w", wraplength=WIDTH - 10, justify="left").grid(
-                    row=1, column=0, columnspan=2, sticky="w")
-            else:
-                self.tip.attach(row.winfo_children()[0], f"{name}\n{note}")
-            row.columnconfigure(0, weight=1)
+            tk.Label(row, text=note, bg=bg, fg=MUTED, font=(UI, 8), anchor="w", wraplength=WIDTH - 50, justify="left").grid(
+                row=1, column=1, columnspan=2, sticky="w")
+            self.tip.attach(pic, f"{name}\n{note}")
+            row.columnconfigure(1, weight=1)
 
     def _sub(self, title: str, key: str, pady=(3, 0)) -> bool:
         """A heading inside the result that folds what is under it; returns whether that part is open."""
