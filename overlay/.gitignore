@@ -7,3 +7,6 @@ __pycache__/
 test/local_*
 captures/
 voice/
+voice_sample/
+voice_previous/
+voice_test/

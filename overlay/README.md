@@ -49,9 +49,21 @@ land off target; the list in the overlay is still right.
 
 ## What you see
 
-- **The list**: every offer with its points out of 100. Items that come with an augment say which one, and
-  items carrying an Eldritch penalty say so. Things you already own are listed separately and get no points.
-- **Gold**: read from the screen. If it reads wrong or is missing, type your gold in the Gold box; leave it
+The window reads top to bottom like an in-game guide:
+
+- **The top pick** is a card with the item's picture, its price, the main reason, and small tags for the
+  numbers (win chance, damage, "in your plan"). A red card says to keep your gold.
+- **Also good**: the next four offers, each with its picture, price, one line of why, and its points out of
+  100. "Show all" lists every offer on one line each. Rest the pointer on a picture for the full reasons.
+  Items that come with an augment say which one and its rarity; items carrying an Eldritch penalty say so.
+  Things you already own are listed separately and get no points.
+- **Build path**: a row of item pictures, always in view. Items you have finished carry a tick; the numbered
+  ones are what to aim for next, in order; a gold bar marks one that is on sale in the shop just read. Click a
+  picture to see its parts, which of them you hold, and which are in this shop.
+- **You hold**: pictures of your items, then your souvenirs and augments in words. "edit" lets you add or
+  remove by hand; "new run" clears everything.
+- **The gear** opens the rarely used settings: typing your gold, the labels over the shop, the read-out.
+- **Gold**: read from the screen. If it reads wrong or is missing, type your gold in the Gold box under the gear; leave it
   blank to go back to reading it.
 - **Your hero, gold, items and souvenirs are read off the HUD** each time you press the button: the hero
   name above the portrait, the gold counter, the item pictures in your inventory and the round souvenir
@@ -72,9 +84,10 @@ land off target; the list in the overlay is still right.
   purchases of the same size matched real results at 0.92 of their rated size. It learns from what players
   did, so it cannot rate things nobody bought, and an offer it does not know falls back to the item record.
   Pick a difficulty in the overlay for the model to use ("All" is treated as difficulty 5).
-- **Build around**: open "Build around" and pick abilities and souvenirs for your hero. The model imagines
-  you already holding them (the souvenir and its augments, the ability's augments) and lists the six items
-  that raise your win chance most from there, with how much of each is due to your choice and how many
+- **Build around**: in the box beside BUILD PATH, pick abilities and souvenirs for your hero. With nothing
+  picked the path is the model's best build for the hero. With something picked, the model imagines
+  you already holding it (the souvenir and its augments, the ability's augments) and the path becomes the
+  items that raise your win chance most from there, with how much of each is due to your choice and how many
   recorded runs the choice rests on. Shop suggestions are then judged the same way: offers that are a target
   item, a part of one, or an augment for what you chose count 1.5 times as much. When a target item is on
   sale just out of reach and the gold that typically arrives before the next shop would cover it, a SAVE
@@ -89,8 +102,16 @@ land off target; the list in the overlay is still right.
 - **Souvenir or augment screens**: press the button on Crumpy's free souvenir pick at the start, or on the
   reward after a boss (souvenirs versus a random souvenir augment), and the cards are ranked the same way,
   out of 100, with the cost printed on each card shown beside it.
-- **Best build**: starts with the augments for the souvenirs you own, then opens a list of the items, antiques, augments and souvenirs with the highest win-rate gain
-  for your hero at the chosen difficulty, so you can see what to build toward.
+- **Damage**: when the damage model files are present (`model/damage_*.gz`, trained by
+  `analysis/damage_model.py`), each offer shows the change in your damage per second it is expected to
+  bring. If you build around an ability, the number is that ability's damage instead, and it counts toward
+  the offer: 0.05 win-chance points for each 1% (a weight set by hand), capped at 60%. Damage is not
+  winning, so it never replaces the win-chance model.
+- **Augment rarity**: the rarity printed under an augment (Common, Uncommon, Rare, Legendary) is read and
+  turned into the level it is sold at (1 to 4), so a rarer augment is scored as the stronger thing it is.
+- **Best souvenirs and augments on record**: at the bottom; opens a list of the items, antiques, augments and
+  souvenirs with the highest win-rate gain for your hero at the chosen difficulty, starting with the augments
+  for the souvenirs you own.
 
 Run `python setup_data.py` again whenever you want fresher win-rate data.
 
@@ -110,6 +131,27 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
   dashboard's shop simulator are used. The 100 points are split in proportion to that value. Offers you
   cannot afford, or that are worth less than keeping the gold, get 0. If nothing is worth buying it says to
   save your gold.
+
+## Reading the pick out loud, in your own voice
+
+Tick "Read the top pick out loud" and the overlay says the top pick after each shop suggestion ("Buy,
+Staff of Wizardry"). It plays short clips from `voice/`, one per phrase, so no speech model runs during
+the game. Anything without a clip is spoken by the system voice.
+
+    python voice_pack.py --list      # writes voice/phrases.tsv: every phrase and its file name
+    python voice_pack.py --system    # Windows: fill missing clips with the system voice
+    python voice_pack.py --check
+
+To use your own voice, clone it on your own computer (needs an NVIDIA graphics card, or patience):
+
+    python -m venv ../.venv-voice
+    ../.venv-voice/Scripts/python -m pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cu124
+    ../.venv-voice/Scripts/python -m pip install chatterbox-tts sounddevice soundfile
+    ../.venv-voice/Scripts/python record_voice.py     # reads you a passage and records 40 seconds
+    ../.venv-voice/Scripts/python clone_voice.py      # about a second per clip on an RTX 2080
+
+The recording and the clips stay on your computer and are not committed. Only clone your own voice, or
+one you have permission to copy. Redo single clips with `clone_voice.py --only "Power Treads"`.
 
 ## Limits
 
