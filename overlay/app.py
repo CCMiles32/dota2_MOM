@@ -659,38 +659,35 @@ class Overlay:
                                fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
         top = ranked[0]
         good = top.share > 0
-        # ---- the top pick, as a card ----
-        card = tk.Frame(self.result, bg=PANEL, highlightbackground=GREEN if good else RED, highlightthickness=2)
-        card.pack(fill="x", pady=(2, 2))
+        # ---- the answer, as cards ----
+        # With a plan there are two questions: what moves your build forward, and what is simply best here.
+        can = [o for o in ranked if o.affordable and o.share > 0]
+        pure = lambda o: o.value if o.pure is None else o.pure  # noqa: E731
+        for_build = max((o for o in can if o.plan), key=lambda o: o.value, default=None)
+        best_win = max(can, key=pure, default=None)
+        carded: list[Offer] = []
         if not good:
+            card = tk.Frame(self.result, bg=PANEL, highlightbackground=RED, highlightthickness=2)
+            card.pack(fill="x", pady=(2, 2))
             tk.Label(card, text="NONE LOOK GOOD" if choice else "SAVE YOUR GOLD", bg=PANEL, fg=RED, font=(UI, 14, "bold")).pack(
                 anchor="w", padx=8, pady=(6, 0))
             tk.Label(card, text="No option here has a positive record." if choice else "Nothing in this shop beats keeping the gold.",
                      bg=PANEL, fg=MUTED, font=(UI, 9)).pack(anchor="w", padx=8, pady=(0, 6))
+        elif for_build is None or choice:
+            self._card(top, "TAKE THIS" if choice else "BUY NOW", GREEN, choice)
+            carded = [top]
+        elif for_build is best_win:
+            self._card(for_build, "FOR YOUR BUILD  ·  ALSO THE BEST WIN CHANCE HERE", GOLD, choice)
+            carded = [for_build]
         else:
-            tk.Label(card, text="TAKE THIS" if choice else "BUY NOW", bg=PANEL, fg=GREEN, font=(UI, 8, "bold")).pack(
-                anchor="w", padx=8, pady=(5, 0))
-            body = tk.Frame(card, bg=PANEL)
-            body.pack(fill="x", padx=8, pady=(1, 7))
-            tk.Label(body, image=self._offer_pic(top, 66), bg=PANEL, bd=0).pack(side="left", anchor="n", pady=(3, 0))
-            text = tk.Frame(body, bg=PANEL)
-            text.pack(side="left", fill="x", expand=True, padx=(8, 0))
-            line = tk.Frame(text, bg=PANEL)
-            line.pack(fill="x")
-            if not choice:
-                tk.Label(line, text=f"{top.price:,}", bg=PANEL, fg=GOLD, font=(UI, 11, "bold")).pack(side="right", anchor="n")
-            tk.Label(line, text=top.name, bg=PANEL, fg=FG, font=(UI, 12, "bold"), wraplength=WIDTH - 150, justify="left",
-                     anchor="w").pack(side="left")
-            for extra, colour in self._extra_lines(top, choice):
-                tk.Label(text, text=extra, bg=PANEL, fg=colour, font=(UI, 9), wraplength=WIDTH - 96, justify="left").pack(anchor="w")
-            for why in reasons(top)[:2]:
-                tk.Label(text, text=why, bg=PANEL, fg=MUTED, font=(UI, 9), wraplength=WIDTH - 96, justify="left").pack(anchor="w")
-            self._chips_row(text, top, choice, PANEL)
+            self._card(for_build, "FOR YOUR BUILD", GOLD, choice)
+            self._card(best_win, "BEST WIN CHANCE HERE", GREEN, choice, small=True)
+            carded = [for_build, best_win]
         if shop.advice:
             tk.Label(self.result, text="SAVE UP   " + shop.advice, bg="#3a2f10", fg=GOLD, font=(UI, 9, "bold"), wraplength=WIDTH - 14,
                      justify="left", padx=6, pady=4, anchor="w").pack(fill="x", pady=(0, 2))
         # ---- everything else, best first ----
-        rest = ranked[1:] if good else ranked
+        rest = [o for o in ranked if not any(o is c for c in carded)]
         worth = [o for o in rest if o.share > 0]
         shown = rest if self.show_all else worth[:LIST_SHOWN]
         if shown:
@@ -738,10 +735,76 @@ class Overlay:
             text = "Show fewer ▴" if self.show_all else f"Show all {len(ranked)} ▾"
             tk.Button(self.result, text=text, command=self._toggle_all, bg=BG, fg=MUTED, bd=0, activebackground=BG,
                       activeforeground=FG, font=(UI, 8), cursor="hand2").pack(anchor="w")
+        self._augment_rows(shop, choice)
         owned = list(dict.fromkeys(o.name for o in shop.offers if o.owned))
         if owned:
             tk.Label(self.result, text="Skipped, you own it: " + ", ".join(owned), bg=BG, fg=MUTED, font=(UI, 8),
                      wraplength=WIDTH, justify="left").pack(anchor="w", pady=(2, 0))
+
+    def _card(self, o: Offer, title: str, colour: str, choice: bool, small: bool = False) -> None:
+        """One recommended offer: picture, name, price, why, and the numbers as tags."""
+        card = tk.Frame(self.result, bg=PANEL, highlightbackground=colour, highlightthickness=2)
+        card.pack(fill="x", pady=(2, 2))
+        tk.Label(card, text=title, bg=PANEL, fg=colour, font=(UI, 8, "bold")).pack(anchor="w", padx=8, pady=(5, 0))
+        body = tk.Frame(card, bg=PANEL)
+        body.pack(fill="x", padx=8, pady=(1, 7))
+        w = 48 if small else 66
+        tk.Label(body, image=self._offer_pic(o, w), bg=PANEL, bd=0).pack(side="left", anchor="n", pady=(3, 0))
+        text = tk.Frame(body, bg=PANEL)
+        text.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        line = tk.Frame(text, bg=PANEL)
+        line.pack(fill="x")
+        if not choice:
+            tk.Label(line, text=f"{o.price:,}", bg=PANEL, fg=GOLD, font=(UI, 10 if small else 11, "bold")).pack(side="right", anchor="n")
+        tk.Label(line, text=o.name, bg=PANEL, fg=FG, font=(UI, 10 if small else 12, "bold"), wraplength=WIDTH - 150, justify="left",
+                 anchor="w").pack(side="left")
+        for extra, c in self._extra_lines(o, choice):
+            tk.Label(text, text=extra, bg=PANEL, fg=c, font=(UI, 9), wraplength=WIDTH - w - 30, justify="left").pack(anchor="w")
+        for why in reasons(o)[:1 if small else 2]:
+            tk.Label(text, text=why, bg=PANEL, fg=MUTED, font=(UI, 9), wraplength=WIDTH - w - 30, justify="left").pack(anchor="w")
+        self._chips_row(text, o, choice, PANEL)
+
+    def _augment_rows(self, shop: Shop, choice: bool) -> None:
+        """Every augment in the shop, on its own line, so one that suits your build is not missed."""
+        if choice:
+            return
+        offers = [o for o in shop.offers if o.kind != "card" and not o.curse and (o.kind == "aug" or o.aug_name)]
+        if not offers:
+            return
+        plan = self.plan
+        wanted = plan.aug_names if plan is not None else set()
+        mine = self._owned_sets()[1]
+        rows = []
+        for o in offers:
+            name = o.aug_name or o.name.replace("Augment: ", "")
+            fits = ""
+            if o.aug_internal and o.aug_internal.lower() in wanted:
+                fits = "for what you build around"
+            else:
+                sidx = self.data.scroll_souvenir(name)
+                if sidx is not None and sidx in mine:
+                    fits = f"for your {self.data.S[sidx]}"
+            rows.append((0 if fits else 1, -o.aug_level, name, o, fits))
+        rows.sort(key=lambda r: r[:3])
+        tk.Label(self.result, text="AUGMENTS IN THIS SHOP", bg=BG, fg=GOLD, font=(UI, 8, "bold")).pack(anchor="w", pady=(4, 0))
+        for _, _, name, o, fits in rows:
+            row = tk.Frame(self.result, bg="#2a2616" if fits else BG)
+            row.pack(fill="x", pady=1)
+            bg = row.cget("bg")
+            rarity = (o.aug_rarity.lower() if o.aug_rarity else f"level {o.aug_level}")
+            where = "sold alone" if o.kind == "aug" else f"on {o.name}"
+            can = o.owned or o.affordable
+            short = name if fits else f"{name}  ({rarity}, {where.replace('on ', '')})"
+            tk.Label(row, text=("★ " if fits else "") + short, bg=bg, fg=GOLD if fits else MUTED, font=(UI, 9, "bold") if fits else (UI, 8),
+                     anchor="w", wraplength=WIDTH - 60, justify="left").grid(row=0, column=0, sticky="w")
+            tk.Label(row, text=f"{o.price:,}" if o.price else "", bg=bg, fg=GOLD if can else RED, font=(UI, 9)).grid(row=0, column=1, sticky="e")
+            note = f"{rarity}  ·  {where}" + (f"  ·  {fits}" if fits else "") + ("" if can else "  ·  can't afford")
+            if fits:  # the ones that suit your build get a second line; the rest stay on one
+                tk.Label(row, text=note, bg=bg, fg=MUTED, font=(UI, 8), anchor="w", wraplength=WIDTH - 10, justify="left").grid(
+                    row=1, column=0, columnspan=2, sticky="w")
+            else:
+                self.tip.attach(row.winfo_children()[0], f"{name}\n{note}")
+            row.columnconfigure(0, weight=1)
 
     def _toggle_all(self):
         self.show_all = not self.show_all

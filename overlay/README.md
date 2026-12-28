@@ -53,6 +53,14 @@ The window reads top to bottom like an in-game guide:
 
 - **The top pick** is a card with the item's picture, its price, the main reason, and small tags for the
   numbers (win chance, damage, "in your plan"). A red card says to keep your gold.
+- **With a plan, two cards**: once you build around something or pick items, the answer splits into "For
+  your build" (the offer that moves your plan forward) and "Best win chance here" (what the model alone
+  rates highest), or one card when they are the same offer. An item you picked by hand, and each of its
+  parts, counts 2.5 times as much and never less than 1 win-chance point, so your picks lead unless
+  something else is far better.
+- **Augments in this shop**: every augment on offer is listed, alone or attached to an item, with its rarity
+  and price. The ones for an ability or souvenir you build around, or for a souvenir you hold, are starred
+  and listed first.
 - **Also good**: the next four offers, each with its picture, price, one line of why, and its points out of
   100. "Show all" lists every offer on one line each. Rest the pointer on a picture for the full reasons.
   Items that come with an augment say which one and its rarity; items carrying an Eldritch penalty say so.

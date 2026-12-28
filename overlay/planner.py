@@ -23,6 +23,8 @@ SYNERGY_WEIGHT = 1.5  # how much extra an item counts for going better with the 
 PLAN_BONUS = 1.5  # shop offers that are part of the plan count this much more
 DAMAGE_WEIGHT = 0.05  # win-chance points an item is credited per 1% more damage from an ability you build around
 DAMAGE_CAP = 60.0  # percent; damage changes beyond this are not believed
+PICK_BONUS = 2.5  # offers that are an item you picked by hand, or a part of one, count this much more
+PICK_FLOOR = 1.0  # and are never worth less than this many win-chance points before the bonus
 DELAY_PENALTY = 0.3  # an offer that would stop you affording a plan item next shop keeps this share of its value
 
 

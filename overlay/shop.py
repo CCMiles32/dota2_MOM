@@ -53,6 +53,7 @@ class Offer:
     model: float | None = None  # win-chance change from the state-value model, in points
     record: float = 0.0  # the value from item records alone, kept for comparison
     plan: str = ""  # why this offer is part of the player's plan, if it is
+    pure: float | None = None  # the value before your plan tilts it: what the win-chance model alone says
     dmg: float = 0.0  # percent change in damage the damage model expects from buying it
     aug_wpa: float | None = None
     curse: str = ""  # Eldritch penalty attached to an item
@@ -707,6 +708,8 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
         o.model = round(gain, 2)
         o.value = o.model
         o.why = "; ".join(x for x in (f"model {o.model:+.1f}", o.why) if x)
+    for o in shop.offers:
+        o.pure = o.value
     if damage is not None and damage.ok and todo:
         from planner import DAMAGE_CAP, DAMAGE_WEIGHT, Plan, damage_change, goal_abilities
 
@@ -724,7 +727,7 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
 
 
 def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: int, gold: int, cards: dict) -> None:
-    from planner import DELAY_PENALTY, PLAN_BONUS, parts_of
+    from planner import DELAY_PENALTY, PICK_BONUS, PICK_FLOOR, PLAN_BONUS, parts_of
 
     # Items you picked by hand are the plan; with none picked, the whole path the model made for your goals is.
     targets = {t[0]: data.item_name(t[0]) for t in plan.targets if not plan.chosen or t[0] in plan.chosen}
@@ -734,7 +737,7 @@ def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: in
         if o.kind == "card" or o.owned:
             continue
         card = cards.get(o.column) if o.kind == "comp" else None
-        what = ""
+        what, an_item = "", True
         if o.key in targets:
             what = f"in your plan: {targets[o.key]}"
         elif card is not None and card.key in targets:
@@ -742,12 +745,14 @@ def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: in
         elif o.key in steps:
             what = f"in your plan: a part of {steps[o.key]}"
         elif o.aug_internal and o.aug_internal.lower() in plan.aug_names:
-            what = "in your plan: augment for what you are building"
+            what, an_item = "in your plan: augment for what you are building", False
         elif o.kind == "souv" and o.name in goal_souvs:
-            what = "in your plan: the souvenir you chose"
+            what, an_item = "in your plan: the souvenir you chose", False
         if what:
             o.plan = what
-            if o.value > 0:
+            if plan.chosen and an_item:  # you asked for this item: it leads unless something is far better
+                o.value = round(max(o.value, PICK_FLOOR) * PICK_BONUS, 2)
+            elif o.value > 0:
                 o.value = round(o.value * PLAN_BONUS, 2)
             o.why = "; ".join(x for x in (what, o.why) if x)
     # Saving: a plan item is on sale but out of reach now, and within reach next shop if the gold is kept.
