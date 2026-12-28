@@ -19,18 +19,18 @@ import tempfile
 from pathlib import Path
 
 from mom_data import MomData
-from speak import VOICE_DIR, slug
+from speak import CHEERS, OPENING, VOICE_DIR, slug
 
-FIXED = ["Buy", "Take", "Buy the augment", "Take the augment", "Save your gold", "None look good", "or save for your plan"]
+FIXED = [OPENING, "Save your gold", "None look good", "or save for your plan"]
 
 
 def phrases(data: MomData) -> list[tuple[str, str]]:
     """(file name without .wav, text to say) for the fixed phrases and every item and souvenir name."""
     names = sorted({data.item_name(k) for k in data.items} | {data.S[s] for s in set(data.souvenirs.values())})
     out: dict[str, str] = {}
-    for text in FIXED + names:
+    for text in FIXED + CHEERS + names:
         out.setdefault(slug(text), text)
-    return sorted(out.items(), key=lambda kv: (kv[1] not in FIXED, kv[1]))
+    return sorted(out.items(), key=lambda kv: (kv[1] not in FIXED + CHEERS, kv[1]))
 
 
 def render_system(todo: list[tuple[str, str]], folder: Path) -> None:

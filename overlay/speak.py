@@ -28,14 +28,34 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower().replace("'", "")).strip("_")
 
 
+OPENING = "Miles, please listen to me, you need to get"
+
+
+# Said now and then during play when "Say something encouraging" is ticked.
+CHEERS = [
+    "You are playing great, Miles, keep it going.",
+    "Nice work, you have got this.",
+    "Stay calm and keep farming, you are doing fine.",
+    "That was a good round, keep it up.",
+    "Miles, you are stronger than this boss.",
+    "Deep breath, you are in control of this run.",
+    "Good decisions win games, and you are making them.",
+    "Do not tilt, the next round is yours.",
+    "Your build is coming together nicely.",
+    "Keep your head up, this run is winnable.",
+    "You have beaten worse than this before.",
+    "I believe in you, Miles, go finish it.",
+]
+
+
 def sentence(top_name: str | None, choice: bool = False, advice: str = "") -> list[str]:
     """The parts to say for a result: the top pick, or to keep the gold."""
     if not top_name:
         return ["None look good"] if choice else ["Save your gold"]
     name = top_name
-    parts = ["Take" if choice else "Buy"]
+    parts = [OPENING]
     if name.startswith("Augment: "):
-        parts, name = ["Take the augment" if choice else "Buy the augment"], name[len("Augment: "):]
+        name = name[len("Augment: "):]
     parts.append(re.sub(r"\s*\(souvenir\)\s*$", "", name))
     if advice:
         parts.append("or save for your plan")
