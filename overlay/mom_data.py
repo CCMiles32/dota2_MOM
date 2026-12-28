@@ -190,7 +190,7 @@ class MomData:
             for hero, rows in raw["rows"].items():
                 table = self.ctx.setdefault(hero, {})
                 for kind, item, ckind, cname, offers, _bought, lift, _se in rows:
-                    table.setdefault((kind, names[item]), {})[(ckind, names[cname])] = (float(lift), int(offers))
+                    table.setdefault((kind, names[item].lower()), {})[(ckind, names[cname].lower())] = (float(lift), int(offers))
             self.ctx_meta = {k: raw.get(k) for k in ("matches", "min_offers", "min_side", "min_lift")}
         except (KeyError, ValueError, TypeError):
             self.ctx, self.ctx_meta = {}, {}
@@ -205,11 +205,11 @@ class MomData:
         """
         if not self.ctx or not internal or kind not in self.CTX_OFFER:
             return 0.0, []
-        key = (self.CTX_OFFER[kind], internal)
+        key = (self.CTX_OFFER[kind], internal.lower())
         mine, everyone = self.ctx.get(hero, {}).get(key, {}), self.ctx.get("*", {}).get(key, {})
         hits: list[tuple[float, str]] = []
         for okind, oname, label in owned:
-            ck = (self.CTX_OWNED[okind], oname)
+            ck = (self.CTX_OWNED[okind], oname.lower())
             row = mine.get(ck) or everyone.get(ck)
             if row:
                 hits.append((row[0], f"{row[0]:+.1f} with your {label} ({row[1]:,} offers)"))

@@ -129,6 +129,8 @@ class Overlay:
         self.inv_names = self.data.inventory_names()
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
         self.auto: list[str] = []  # read from the screen on the last press
+        # Augments on your items, read whenever the item augment panel is open: internal name -> label
+        self.augs: dict[str, str] = dict(self.cfg.get("augs", {}))
         self.inv_open = False
         self.inv_btn = tk.Button(root, text="", command=self._toggle_inv, bg="#22252e", fg=FG, bd=0,
                                  activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
@@ -173,7 +175,8 @@ class Overlay:
 
     def _save(self):
         self.cfg.update(x=self.root.winfo_x(), y=self.root.winfo_y(), hero=self.hero_var.get(), diff=self.diff_var.get(),
-                        owned=list(getattr(self, "owned", self.cfg.get("owned", []))))
+                        owned=list(getattr(self, "owned", self.cfg.get("owned", []))),
+                        augs=dict(getattr(self, "augs", self.cfg.get("augs", {}))))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -253,8 +256,16 @@ class Overlay:
             diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
             typed = "".join(ch for ch in self.gold_var.get() if ch.isdigit())
             self.typed_gold = int(typed) if typed else None
+            self.new_augs = []
+            for title, stats in shop.owned_augs:
+                sidx, name, _ = self.data.match_scroll(hero, title, stats)
+                internal = self.data.internal.get(name) if sidx is not None else None
+                if internal:
+                    self.new_augs.append(self.data.pretty(name, hero))
+                    self.augs[internal] = self.data.pretty(name, hero)
             items, souvs = self._owned_sets()
-            ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs)
+            ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
+                           owned_augs=self.augs)
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -271,6 +282,13 @@ class Overlay:
         if self.demo:
             print(f"demo: {len(ranked)} items, gold={shop.gold}, stage={shop.stage}, notes={shop.notes}", flush=True)
             self.root.after(900, self._demo_snapshot)
+        if not ranked and shop.owned_augs:
+            got = getattr(self, "new_augs", [])
+            self.status.config(text=("Augments noted: " + ", ".join(got)) if got else "Augment panel read, but none matched the data.",
+                               fg=GREEN if got else RED)
+            self._draw_owned()
+            self._save()
+            return
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
@@ -358,14 +376,18 @@ class Overlay:
 
     def _clear_owned(self):
         self.owned.clear()
+        self.augs.clear()
         self._draw_owned()
         self._save()
 
     def _draw_owned(self):
         auto = list(dict.fromkeys(n for n in self.auto if n not in self.owned))
-        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned) + len(auto)}) " + ("▾" if self.inv_open else "▸"))
+        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned) + len(auto) + len(self.augs)}) " + ("▾" if self.inv_open else "▸"))
         for w in self.chips.winfo_children():
             w.destroy()
+        for k, label in enumerate(self.augs.values()):
+            tk.Label(self.chips, text=f"augment: {label}", bg=BG, fg=GREEN, font=("Segoe UI", 8), anchor="w", wraplength=290,
+                     justify="left").grid(row=100 + k, column=0, columnspan=2, sticky="w", pady=1)
         for j, name in enumerate(auto):
             souv = self.inv_names.get(name, ("item",))[0] == "souv"
             tk.Label(self.chips, text=f"{name} · seen", bg=BG, fg=GOLD if souv else MUTED, font=("Segoe UI", 8), anchor="w"

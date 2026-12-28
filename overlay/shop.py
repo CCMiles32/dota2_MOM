@@ -64,6 +64,7 @@ class Shop:
     notes: list[str] = field(default_factory=list)
     lines: list = field(default_factory=list)  # every text line read, kept for non-shop screens
     inv: Inventory = field(default_factory=Inventory)  # what the HUD shows the player has
+    owned_augs: list = field(default_factory=list)  # (title, stat labels) from the open augment panel
     is_shop: bool = False
 
 
@@ -103,6 +104,12 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
             same = [o for o in lines if abs(o.cx - ln.cx) < max(o.w, ln.w) / 2 and abs(o.cy - ln.cy) < max(o.h, ln.h) / 2]
             if not any(o.text.replace(" ", "").upper() == ln.text.replace(" ", "").upper() for o in same):
                 lines.append(ln)
+
+    global _SOUV_LIB
+    if _SOUV_LIB is None or _SOUV_LIB[0] is not data:
+        _SOUV_LIB = (data, SouvenirLib(data))
+    shop.inv = read_inventory(bgr, lines, data, lib, _SOUV_LIB[1])
+    shop.owned_augs = _read_augment_totals(lines)
 
     totals = []
     for ln in sorted((ln for ln in lines if re.match(r"\s*TOTAL", ln.text, re.I)), key=lambda ln: ln.cx):
@@ -228,11 +235,6 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         shop.offers.append(Offer("", data.S[sidx], "souv", x, y, w, w * 64 / 88, seen_by="text", sidxs=[sidx]))
 
     # Prices: the number printed just below the name (below the box for limited time offers).
-    global _SOUV_LIB
-    if _SOUV_LIB is None or _SOUV_LIB[0] is not data:
-        _SOUV_LIB = (data, SouvenirLib(data))
-    shop.inv = read_inventory(bgr, lines, data, lib, _SOUV_LIB[1])
-
     # Only numbers that are believable for the item count, which throws out misread digits.
     num_lines = [ln for ln in lines if not re.search(r"[:%]", ln.text) and _numbers(ln.text)]
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -276,6 +278,32 @@ def read_shop(bgr: np.ndarray, data: MomData, lib: IconLib) -> Shop:
         elif shop.gold != shop.inv.gold:
             shop.notes.append(f"gold reads {shop.gold:,} in the shop and {shop.inv.gold:,} on the HUD: check it")
     return shop
+
+
+def _read_augment_totals(lines: list) -> list[tuple[str, list[str]]]:
+    """Augments on the player's items, from the AUGMENT TOTALS list of the item augment panel.
+
+    The list is a title per augment ("ARENA OF BLOOD") followed by its stat lines ("SPEAR REACH: +25").
+    """
+    head = next((ln for ln in lines if re.search(r"AUGMENT\s*TOTALS", ln.text, re.I)), None)
+    if head is None:
+        return []
+    below = sorted((ln for ln in lines if ln.y > head.y + 0.5 * head.h and head.x - 1.5 * head.h < ln.x < head.x + 6 * head.h),
+                   key=lambda ln: ln.y)
+    out: list[tuple[str, list[str]]] = []
+    last_y = head.y
+    for ln in below:
+        if ln.y - last_y > 5 * head.h:
+            break  # past the end of the list
+        last_y = ln.y
+        text = ln.text.strip()
+        if ":" in text:
+            label = text.split(":")[0].strip()
+            if out and label and label not in out[-1][1]:
+                out[-1][1].append(label)
+        elif len(re.sub(r"[^A-Za-z]", "", text)) >= 4 and not any(text.upper() == t.upper() for t, _ in out):
+            out.append((text, []))
+    return out
 
 
 def _is_pinned(hsv: np.ndarray, card: Offer) -> bool:
@@ -394,7 +422,8 @@ UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less 
 
 
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
-          gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None) -> list[Offer]:
+          gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None,
+          owned_augs: dict[str, str] | None = None) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
@@ -417,6 +446,9 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
     # Recorded effect of what you own on each offer (empty until context data has been published).
     owned_ctx = [("item", k, data.item_name(k)) for k in sorted(owned_items) if k in data.items]
     owned_ctx += [("souvenir", data.internal[data.S[s_]], data.S[s_]) for s_ in sorted(owned_souvs) if data.S[s_] in data.internal]
+    owned_augs = owned_augs or {}  # internal name -> label, read from the augment panel
+    owned_ctx += [("augment", internal, label) for internal, label in sorted(owned_augs.items())]
+    have_aug = {k.lower() for k in owned_augs}
 
     def lift(o: Offer) -> tuple[float, str]:
         internal = o.key or (data.internal.get(data.S[o.sidxs[0]]) if o.sidxs else None)
@@ -439,8 +471,12 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             if sidx is not None:
                 w, src = data.lookup_wpa(hero, diff, act, rnd, "scroll", [sidx])
                 o.aug_name, o.aug_wpa = data.pretty(name, hero), w
+                if data.internal.get(name, "").lower() in have_aug:
+                    o.why = "you already have this augment: it stacks"
                 need = data.scroll_souvenir(name)
-                if need is not None and souvs_known and need not in owned_souvs:
+                if o.why:
+                    pass
+                elif need is not None and souvs_known and need not in owned_souvs:
                     o.aug_wpa, o.why = 0.0, f"needs {data.S[need]}, which you don't have"
                 elif need is not None and not souvs_known:
                     o.why = f"only useful if you have {data.S[need]}"
@@ -456,6 +492,7 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
         if o.kind == "comp":
             card = cards.get(o.column)
             build, o.wpa = 0.0, PART_OWN_WEIGHT * o.own_wpa
+            stacks = o.why  # set above when the augment on this part is one you already have
             if card is not None and card.price:
                 can_finish = gold is None or card.price <= gold
                 weight = PIN_BONUS if card.pinned else (1.0 if can_finish else UNFINISHED_DISCOUNT)
@@ -466,6 +503,7 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
             if up and up[0] > build:
                 build, o.toward, o.why = up[0], up[1], f"makes {up[1]} with your {up[2]}"
             o.wpa = round(o.wpa + build, 2)
+            o.why = "; ".join(x for x in (o.why, stacks) if x and x != o.why or x == o.why and x) if stacks and stacks != o.why else o.why
         elif o.kind == "lto" and o.key:
             if o.key in owned_items:
                 o.owned, o.why = True, "you already have one"

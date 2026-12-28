@@ -45,6 +45,9 @@ land off target; the list in the overlay is still right.
   name above the portrait, the gold counter, the item pictures in your inventory and the round souvenir
   pictures under SOUVENIRS. They show in "My items & souvenirs" marked "seen". Add anything it missed by
   typing the name and pressing Enter (stash and backpack items, for example); "New run" clears what you typed.
+- **Augments on your items**: open an item's augment panel (the one with AUGMENT TOTALS on the right) and
+  press the button. The augments listed there are remembered, shown in "My items & souvenirs", used for the
+  recorded pairings, and a shop augment you already have is marked as stacking.
 - **Pinned build targets count more.** Pin a build card in the shop and its parts score higher.
 - **Recorded pairings**: when context data is available, each offer is adjusted by how it did in matches
   where the player already held each thing you own (an item or a souvenir), for your hero when there are
@@ -83,7 +86,8 @@ Run `python setup_data.py` again whenever you want fresher win-rate data.
 - Eldritch penalties are shown but do not lower an item's score.
 - The build targets at the top are read but get no points: you buy their parts, not the target.
 - When a price cannot be read, the item's normal price is used.
-- Augments already on your items are not read (the game only shows them in tooltips).
+- Augments on your items are only known after you open an item's augment panel and press the button
+  (see below); the list is kept until "New run".
 - "Given what you own" win rates come from `context_wpa.json`, which `analysis/shop_wpa.py` writes and the
   dashboard publishes. Until the published site includes it, `setup_data.py` reports "context data: not
   published yet" and item scores do not change with your souvenir; only its augments are valued.
