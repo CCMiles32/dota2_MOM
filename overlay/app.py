@@ -229,7 +229,22 @@ class Overlay:
             return
         threading.Thread(target=self._work, args=(frame, origin), daemon=True).start()
 
+    def _keep_capture(self, frame) -> None:
+        """Save what was just looked at to captures/ (newest 30 kept), so a misread can be examined later."""
+        try:
+            import time
+
+            folder = Path(__file__).resolve().parent / "captures"
+            folder.mkdir(exist_ok=True)
+            cv2.imwrite(str(folder / (time.strftime("%Y%m%d-%H%M%S") + ".png")), frame)
+            for old in sorted(folder.glob("*.png"))[:-30]:
+                old.unlink()
+        except Exception:  # noqa: BLE001  (never let saving a picture break a suggestion)
+            pass
+
     def _work(self, frame, origin):
+        if not self.demo:
+            self._keep_capture(frame)
         try:
             shop = read_shop(frame, self.data, self.lib)
             if shop.inv.hero:  # the hero name printed on the HUD
