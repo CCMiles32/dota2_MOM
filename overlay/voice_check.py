@@ -52,6 +52,7 @@ def main() -> None:
 
     fixed = set(FIXED) | set(CHEERS)
     rows = [ln.split("\t") for ln in (VOICE / "phrases.tsv").read_text(encoding="utf-8").splitlines() if "\t" in ln]
+    rows = [r for r in rows if (VOICE / r[0]).exists()]
     if args.only_fixed:
         rows = [r for r in rows if r[1] in fixed]
     model = WhisperModel("small.en", device="cpu", compute_type="int8")

@@ -19,9 +19,9 @@ import tempfile
 from pathlib import Path
 
 from mom_data import MomData
-from speak import CHEERS, OPENING, VOICE_DIR, slug
+from speak import CHEERS, OPENINGS, VOICE_DIR, slug
 
-FIXED = [OPENING, "Save your gold", "None look good", "or save for your plan"]
+FIXED = OPENINGS + ["Save your gold", "None look good", "or save for your plan"]
 
 
 def phrases(data: MomData) -> list[tuple[str, str]]:

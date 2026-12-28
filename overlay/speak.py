@@ -10,6 +10,7 @@ spoken by the system voice instead, so nothing is ever silent.
 from __future__ import annotations
 
 import io
+import random
 import re
 import shutil
 import subprocess
@@ -28,8 +29,42 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower().replace("'", "")).strip("_")
 
 
-OPENING = "Miles, please listen to me, you need to get"
-
+# Said before the pick's name; one is chosen at random each time.
+OPENINGS = [
+    "Miles, please listen to me, you need to get",
+    "Hmm, I don't know, get",
+    "Okay, hear me out, get",
+    "Trust me on this one, get",
+    "Easy choice, get",
+    "No question about it, get",
+    "If I were you, I would get",
+    "The numbers say get",
+    "Honestly, just get",
+    "Do yourself a favor and get",
+    "Alright, this shop, get",
+    "I have a good feeling about this, get",
+    "Listen, you really want",
+    "The smart money is on",
+    "Stop scrolling and get",
+    "You know what you need? You need",
+    "Big brain play, get",
+    "Do not overthink it, get",
+    "This one is obvious, get",
+    "Miles, for the love of all that is good, get",
+    "Let me think. Yeah, get",
+    "Best thing in the shop, get",
+    "I ran the numbers twice, get",
+    "Spend the gold, get",
+    "Winners buy this, get",
+    "You are going to thank me later, get",
+    "Go on, treat yourself, get",
+    "Do not argue with me, get",
+    "Okay okay okay, get",
+    "Coach says get",
+    "Right now, before you forget, get",
+    "It is not even close, get",
+]
+OPENING = OPENINGS[0]
 
 # Said now and then during play when "Say something encouraging" is ticked.
 CHEERS = [
@@ -45,6 +80,28 @@ CHEERS = [
     "Keep your head up, this run is winnable.",
     "You have beaten worse than this before.",
     "I believe in you, Miles, go finish it.",
+    "Look at you go, that was clean.",
+    "Remember to drink some water.",
+    "Sit up straight, champion.",
+    "Honestly, I am impressed.",
+    "One round at a time, that is all it takes.",
+    "You are the carry now, act like it.",
+    "Okay, that was actually really good.",
+    "Do not forget to use your abilities.",
+    "Unclench your jaw and relax your shoulders.",
+    "The boss is more scared of you than you are of it.",
+    "Stay focused, the gold will come.",
+    "You were born for this game mode.",
+    "Nobody plays this hero like you do.",
+    "Whatever happens, I am proud of you.",
+    "Keep moving, standing still gets you killed.",
+    "This is the run, I can feel it.",
+    "Smile, you are having fun, remember?",
+    "Check your items, you might have something to use.",
+    "Calm hands, clear head, easy win.",
+    "You are doing better than you think.",
+    "Lock in, this is the important part.",
+    "That is my guy, keep it rolling.",
 ]
 
 
@@ -53,7 +110,7 @@ def sentence(top_name: str | None, choice: bool = False, advice: str = "") -> li
     if not top_name:
         return ["None look good"] if choice else ["Save your gold"]
     name = top_name
-    parts = [OPENING]
+    parts = [random.choice(OPENINGS)]
     if name.startswith("Augment: "):
         name = name[len("Augment: "):]
     parts.append(re.sub(r"\s*\(souvenir\)\s*$", "", name))
