@@ -214,6 +214,31 @@ augment and souvenir inputs are taken from the data, so nothing needs changing t
 
 The overlay loads the model from `overlay/model/` (gzip the `.txt` and copy the `.json` there).
 
+### Damage models (what a build does to your damage)
+
+`analysis/damage_model.py` trains two LightGBM regressions on the same inputs as the state-value model,
+using the `round_damage_profiles` table: the hero's damage per second to non-heroes in the fight after a
+shop, and the same for one ability at a time. A win is one result per match; damage is measured per
+player, round and ability, so it says far more about what an item or augment does.
+
+```bash
+python analysis/state_model.py --data-dir output      # writes output/model/states.parquet first
+python analysis/damage_model.py --data-dir output
+```
+
+On 7,931 held-out matches (52,466 in all), share of the variation in log damage per second explained:
+
+| | Run so far only | With the build |
+|---|---|---|
+| Total damage | 0.757 | 0.819 |
+| One ability's damage (118 abilities) | 0.605 | 0.760 |
+
+Dealing 10% more damage than the run so far predicts goes with 0.35 points more win chance (SE 0.02).
+That is an association, not an effect. Two cautions when reading a per-ability number: enemies have a
+fixed amount of health, so an item that makes attacks kill faster lowers an ability's share; and abilities
+that only strengthen attacks have almost no damage recorded under their own name (the overlay leaves
+those out). Both models stopped at the 1,500-tree limit, so more trees or more matches would still help.
+
 ### 5. Run the Shop Decision Simulator
 
 Evaluate a manual shop state:

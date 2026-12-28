@@ -46,11 +46,14 @@ class Offer:
     sidxs: list[int] = field(default_factory=list)  # rows of the data tables this offer maps to
     aug_titles: list[str] = field(default_factory=list)  # readings of the augment's title (own, or attached to an item)
     aug_stats: list[str] = field(default_factory=list)
+    aug_rarity: str = ""  # COMMON, UNCOMMON, RARE, LEGENDARY ... as printed under the augment
+    aug_level: int = 1  # the level that rarity is sold at; rarer augments are stronger
     aug_name: str = ""  # matched augment, readable
     aug_internal: str = ""  # the same augment under the project's internal name
     model: float | None = None  # win-chance change from the state-value model, in points
     record: float = 0.0  # the value from item records alone, kept for comparison
     plan: str = ""  # why this offer is part of the player's plan, if it is
+    dmg: float = 0.0  # percent change in damage the damage model expects from buying it
     aug_wpa: float | None = None
     curse: str = ""  # Eldritch penalty attached to an item
     own_wpa: float = 0.0  # the offer's own record, before build-path adjustments
@@ -396,7 +399,10 @@ def _is_pinned(hsv: np.ndarray, card: Offer) -> bool:
     return float(lit.mean()) > 0.06
 
 
-RARITIES = ("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "ELDRITCH")
+RARITIES = ("COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "MYTHIC", "ANCIENT", "ELDRITCH")
+# The augment level each rarity is sold at (data/mom_rarities.json; recorded shop offers agree exactly).
+RARITY_LEVEL = {"COMMON": 1, "UNCOMMON": 2, "RARE": 3, "EPIC": 3, "LEGENDARY": 4, "MYTHIC": 5, "ANCIENT": 5}
+SCROLL_PRICE_LEVEL = {500: 1, 1000: 2, 1600: 3, 2400: 4}  # list price of an augment sold on its own
 
 
 def _rarity(text: str) -> str:
@@ -471,7 +477,8 @@ def _read_attached_augments(shop: Shop, lines: list[ocr.Line], unit: float, pane
             raw = [ln.text.strip(" |") for ln in block if ":" in ln.text]
             o.curse = max(raw, key=raw.count).title() if raw else "Eldritch penalty"
         elif titles:
-            o.aug_titles, o.aug_stats = titles, stats
+            o.aug_titles, o.aug_stats, o.aug_rarity = titles, stats, rarity
+            o.aug_level = RARITY_LEVEL.get(rarity, 1)
 
 
 def _read_augment_panel(shop: Shop, lines: list[ocr.Line], column: int) -> None:
@@ -481,11 +488,13 @@ def _read_augment_panel(shop: Shop, lines: list[ocr.Line], column: int) -> None:
         if price is None:
             block.append(ln)
             continue
-        titles, stats, _ = _augment_text(block)
+        titles, stats, rarity = _augment_text(block)
         if titles and not any(o.kind == "aug" and abs(o.y - block[0].y) < ln.h for o in shop.offers):
             first = min(block, key=lambda l: l.y)
+            level = RARITY_LEVEL.get(rarity) or SCROLL_PRICE_LEVEL.get(price, 1)  # the price tells the level too
             shop.offers.append(Offer("", max(titles, key=len).title(), "aug", first.x, first.y, ln.h * 2, ln.h * 2,
-                                     price=price, seen_by="text", column=column, aug_titles=titles, aug_stats=stats))
+                                     price=price, seen_by="text", column=column, aug_titles=titles, aug_stats=stats,
+                                     aug_rarity=rarity, aug_level=level))
         block = []
 
 
@@ -503,7 +512,7 @@ UNFINISHED_DISCOUNT = 0.7  # a build you cannot finish this visit is worth less 
 
 def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | None = None,
           gold: int | None = None, owned_items: set[str] | None = None, owned_souvs: set[int] | None = None,
-          owned_augs: dict[str, str] | None = None, use_hud: bool = True, model=None, plan=None) -> list[Offer]:
+          owned_augs: dict[str, str] | None = None, use_hud: bool = True, model=None, plan=None, damage=None) -> list[Offer]:
     """Value every buyable offer and split 100 points between them in proportion to that value.
 
     A part is valued mostly by the item it builds into: it earns that item's win-probability gain in
@@ -608,7 +617,7 @@ def score(shop: Shop, data: MomData, hero: str, diff: str = "all", rnd: int | No
         o.record = o.value
         o.affordable = gold is None or (o.price or 0) <= gold
     if model is not None and model.ok and gold is not None:
-        _apply_model(shop, data, model, hero, diff, act, rnd, gold, owned_items, owned_souvs, owned_augs, cards, plan)
+        _apply_model(shop, data, model, hero, diff, act, rnd, gold, owned_items, owned_souvs, owned_augs, cards, plan, damage)
     buyable = [o for o in shop.offers if o.kind != "card" and not o.owned]
     total = sum(max(0.0, o.value) for o in buyable if o.affordable)
     for o in shop.offers:
@@ -633,7 +642,7 @@ def shop_round(act: int, sub: int | None) -> int:
 
 
 def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: int, rnd: int | None, gold: int,
-                 owned_items: set[str], owned_souvs: set[int], owned_augs: dict[str, str], cards: dict, plan=None) -> None:
+                 owned_items: set[str], owned_souvs: set[int], owned_augs: dict[str, str], cards: dict, plan=None, damage=None) -> None:
     """Replace each offer's value with the state-value model's: win chance after buying minus after passing.
 
     With a plan (see planner.py) the purchase is judged as if the chosen souvenirs and ability augments
@@ -669,7 +678,7 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
                 continue
             h.add_item(o.key, float(o.price))
             if o.aug_internal:
-                h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + 1.0
+                h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + o.aug_level
             card = cards.get(o.column) if o.kind == "comp" else None
             if card is not None and card.key and model.knows("item", card.key):
                 for parts in data.items[card.key].get("rec") or []:  # the last part finishes the build
@@ -689,7 +698,7 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
         elif o.kind == "aug":
             if not model.knows("aug", o.aug_internal):
                 continue
-            h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + 1.0
+            h.augs[o.aug_internal] = h.augs.get(o.aug_internal, 0.0) + o.aug_level
         todo.append((o, h))
     if not todo:
         return
@@ -698,6 +707,18 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
         o.model = round(gain, 2)
         o.value = o.model
         o.why = "; ".join(x for x in (f"model {o.model:+.1f}", o.why) if x)
+    if damage is not None and damage.ok and todo:
+        from planner import DAMAGE_CAP, DAMAGE_WEIGHT, Plan, damage_change, goal_abilities
+
+        asked = plan if plan is not None else Plan(hero=hero)
+        built = goal_abilities(asked, damage)
+        what = (" and ".join(k.replace("_", " ").title() for k in built) + " damage") if built else "damage"
+        for (o, _), pct in zip(todo, damage_change(asked, damage, difficulty, rnd, act, base, [h for _, h in todo])):
+            o.dmg = round(pct, 1)
+            if abs(pct) >= 1.0:
+                o.why = "; ".join(x for x in (f"{what} {pct:+.0f}%", o.why) if x)
+            if built:  # you chose to build around this ability, so its damage counts toward the offer
+                o.value = round(o.value + DAMAGE_WEIGHT * max(-DAMAGE_CAP, min(DAMAGE_CAP, pct)), 2)
     if plan is not None:
         _apply_plan(shop, data, model, plan, difficulty, rnd, gold, cards)
 
@@ -705,7 +726,7 @@ def _apply_model(shop: Shop, data: MomData, model, hero: str, diff: str, act: in
 def _apply_plan(shop: Shop, data: MomData, model, plan, difficulty: int, rnd: int, gold: int, cards: dict) -> None:
     from planner import DELAY_PENALTY, PLAN_BONUS, parts_of
 
-    targets = {k: data.item_name(k) for k, _, _ in plan.targets}
+    targets = {t[0]: data.item_name(t[0]) for t in plan.targets}
     steps = {part: name for k, name in targets.items() for part in parts_of(data, k)}
     goal_souvs = {data.S[s] for s in range(len(data.S)) if data.internal.get(data.S[s]) in plan.souvs} if plan.souvs else set()
     for o in shop.offers:

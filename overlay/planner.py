@@ -21,6 +21,8 @@ ABILITY_LEVEL = 2.0  # an ability you build around is imagined with each of its 
 TARGET_ITEMS = 6
 SYNERGY_WEIGHT = 1.5  # how much extra an item counts for going better with the plan than without it
 PLAN_BONUS = 1.5  # shop offers that are part of the plan count this much more
+DAMAGE_WEIGHT = 0.05  # win-chance points an item is credited per 1% more damage from an ability you build around
+DAMAGE_CAP = 60.0  # percent; damage changes beyond this are not believed
 DELAY_PENALTY = 0.3  # an offer that would stop you affording a plan item next shop keeps this share of its value
 
 
@@ -63,8 +65,10 @@ def label(key: str) -> str:
 class Plan:
     hero: str = ""
     goals: list[tuple[str, str]] = field(default_factory=list)
-    # (item key, win-chance points it adds with the plan held, how much of that is because of the plan)
-    targets: list[tuple[str, float, float]] = field(default_factory=list)
+    # (item key, win-chance points it adds with the plan held, how much of that is because of the plan,
+    #  percent change in damage: of the chosen abilities when there are any, else of the hero in total)
+    targets: list[tuple[str, float, float, float]] = field(default_factory=list)
+    damage_of: str = ""  # what the damage number is about, e.g. "Shrapnel damage"
     aug_names: set[str] = field(default_factory=set)  # augments that are part of the plan (lower case)
     souvs: set[str] = field(default_factory=set)
     evidence: list[str] = field(default_factory=list)
@@ -85,10 +89,10 @@ class Plan:
 
 
 def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[tuple[str, str]],
-              owned_items: set[str] | None = None) -> Plan:
+              owned_items: set[str] | None = None, damage=None) -> Plan:
     plan = Plan(hero=hero, goals=list(goals))
-    if not model.ok or not goals:
-        return plan
+    if not model.ok:
+        return plan  # with no goals this is simply the model's best build for the hero
     ab = abilities(model, hero)
     support = (model.spec.get("support") or {}).get(hero, {})
     runs = (model.spec.get("hero_runs") or {}).get(hero, 0)
@@ -120,17 +124,53 @@ def make_plan(model: StateModel, data, hero: str, difficulty: int, goals: list[t
             out.append(h)
         return out
 
+    built = goal_abilities(plan, damage)
+    if damage is not None and damage.ok:
+        plan.damage_of = (" and ".join(label(k) for k in built) + " damage") if built else "damage"
     for _ in range(TARGET_ITEMS):
         pool = [k for k in cands if k not in state.items]
         after, after_plain = with_each(state, pool), with_each(plain, pool)
         gains = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
         without = model.gains(hero, difficulty, PLAN_ROUND, PLAN_ACT, plain, after_plain)
-        best = max(range(len(pool)), key=lambda i: gains[i] + SYNERGY_WEIGHT * (gains[i] - without[i]))
-        if gains[best] <= 0:
+        dmg = damage_change(plan, damage, difficulty, PLAN_ROUND, PLAN_ACT, state, after)
+        credit = [DAMAGE_WEIGHT * max(-DAMAGE_CAP, min(DAMAGE_CAP, d)) if built else 0.0 for d in dmg]
+        best = max(range(len(pool)), key=lambda i: gains[i] + SYNERGY_WEIGHT * (gains[i] - without[i]) + credit[i])
+        if gains[best] + credit[best] <= 0:
             break
-        plan.targets.append((pool[best], round(gains[best], 2), round(gains[best] - without[best], 2)))
+        plan.targets.append((pool[best], round(gains[best], 2), round(gains[best] - without[best], 2), round(dmg[best], 1)))
         state, plain = after[best], after_plain[best]
+    # The damage shown for each item is what the finished build loses without it. Measured against an
+    # empty inventory instead, the first item would seem to multiply damage several times over.
+    if plan.targets and damage is not None and damage.ok:
+        lacking = []
+        for k, *_ in plan.targets:
+            h = state.copy()
+            h.remove_item(k)
+            h.value -= float(data.items[k].get("c") or 0)
+            lacking.append(h)
+        # change from "without it" to "with it": compare each lacking build against the full one
+        for i, h in enumerate(lacking):
+            pct = damage_change(plan, damage, difficulty, PLAN_ROUND, PLAN_ACT, h, [state])[0]
+            plan.targets[i] = (*plan.targets[i][:3], round(pct, 1))
     return plan
+
+
+def goal_abilities(plan: Plan, damage) -> list[str]:
+    """The chosen abilities the damage model can speak about."""
+    if damage is None or not damage.ok:
+        return []
+    return [key for kind, key in plan.goals if kind == "ability" and damage.has_ability(plan.hero, key)]
+
+
+def damage_change(plan: Plan, damage, difficulty: int, rnd: int, act: int, base: Holding, after: list[Holding]) -> list[float]:
+    """Percent change in damage for each situation: of the chosen abilities if any, else of the hero in total."""
+    if damage is None or not damage.ok or not after:
+        return [0.0] * len(after)
+    built = goal_abilities(plan, damage)
+    if not built:
+        return damage.total_change(plan.hero, difficulty, rnd, act, base, after)
+    per = [damage.ability_change(plan.hero, k, difficulty, rnd, act, base, after) for k in built]
+    return [sum(col) / len(col) for col in zip(*per)]
 
 
 

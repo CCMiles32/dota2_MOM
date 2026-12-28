@@ -13,6 +13,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -30,6 +31,8 @@ import numpy as np
 from icons import IconLib
 from mom_data import MomData
 from shop import Offer, Shop, read_hud, read_shop, read_souvenir_text, score
+from damage_value import DamageModel
+from speak import Speaker, sentence
 from state_value import StateModel
 import planner
 
@@ -40,6 +43,10 @@ ITEMS_VK, ITEMS_NAME = 0x78, "F9"
 SOUV_VK, SOUV_NAME = 0x79, "F10"
 MIN_VK, MIN_NAME = 0x76, "F7"
 BG, FG, MUTED, GOLD, GREEN, RED = "#14161c", "#e8e6df", "#8b8f9a", "#f2c14e", "#5fd38d", "#e0645c"
+PANEL, LINE, ORANGE = "#1c1f27", "#2b2f3a", "#f08a4b"
+WIDTH = 330  # the overlay's content width in pixels
+UI = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+LIST_SHOWN = 4  # other offers shown before "show all"
 MARK_SECONDS = 20
 
 WINDOWS = sys.platform == "win32"
@@ -57,6 +64,75 @@ def _add_exstyle(win: tk.Misc, bits: int) -> None:
         return
     h = _hwnd(win)
     user32.SetWindowLongW(h, GWL_EXSTYLE, user32.GetWindowLongW(h, GWL_EXSTYLE) | bits)
+
+
+class Pics:
+    """Item pictures at the sizes the window needs, with a tick (owned) or a gold bar (in this shop)."""
+
+    TILES = {"aug": ((70, 110, 60), "A"), "souv": ((40, 110, 150), "S"), "none": ((58, 47, 43), "?")}
+
+    def __init__(self):
+        self.cache: dict[tuple, tk.PhotoImage] = {}
+
+    def get(self, key: str, w: int, dim: bool = False, tick: bool = False, bar: bool = False) -> tk.PhotoImage:
+        k = (key, w, dim, tick, bar)
+        if k not in self.cache:
+            path = HERE / "icons" / f"{key}.png"
+            img = cv2.imread(str(path)) if key.startswith("item_") and path.exists() else None
+            if img is None:
+                colour, letter = self.TILES.get(key, self.TILES["none"])
+                img = np.full((64, 88, 3), colour, np.uint8)
+                cv2.putText(img, letter, (30, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (235, 235, 235), 3, cv2.LINE_AA)
+            h = round(w * 64 / 88)
+            img = cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
+            if dim:
+                img = (img * 0.4).astype(np.uint8)
+            if tick:
+                r = max(5, h // 4)
+                c = (w - r - 1, h - r - 1)
+                cv2.circle(img, c, r, (20, 60, 30), -1, cv2.LINE_AA)
+                pts = np.array([[c[0] - r // 2, c[1]], [c[0] - r // 8, c[1] + r // 2], [c[0] + r // 2, c[1] - r // 2]], np.int32)
+                cv2.polylines(img, [pts], False, (141, 211, 95), max(1, r // 3), cv2.LINE_AA)
+            if bar:
+                img[h - max(3, h // 8):, :] = (78, 193, 242)
+            self.cache[k] = tk.PhotoImage(data=cv2.imencode(".png", img)[1].tobytes())
+        return self.cache[k]
+
+
+class Tip:
+    """A small note shown while the pointer rests on something."""
+
+    def __init__(self, root: tk.Misc):
+        self.root, self.win = root, None
+
+    def attach(self, widget: tk.Misc, text: str) -> None:
+        widget.bind("<Enter>", lambda e: self.show(widget, text), add="+")
+        widget.bind("<Leave>", lambda e: self.hide(), add="+")
+
+    def show(self, widget: tk.Misc, text: str) -> None:
+        self.hide()
+        self.win = w = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        tk.Label(w, text=text, bg="#0d0f14", fg=FG, font=(UI, 8), justify="left", padx=6, pady=4, wraplength=260,
+                 highlightbackground=LINE, highlightthickness=1).pack()
+        w.update_idletasks()
+        w.geometry(f"+{widget.winfo_rootx()}+{widget.winfo_rooty() + widget.winfo_height() + 4}")
+        _add_exstyle(w, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
+
+    def hide(self) -> None:
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
+
+
+def reasons(o: Offer) -> list[str]:
+    """The offer's reasons in plain words, without the numbers that are shown as chips."""
+    out = [o.plan.replace("in your plan: ", "")] if o.plan else []
+    for part in (o.why or "").split("; "):
+        if part and part != o.plan and not part.startswith("model ") and not re.search(r"damage [+-]\d+%$", part):
+            out.append(part)
+    return [p[0].upper() + p[1:] for p in out]
 
 
 class Overlay:
@@ -85,71 +161,125 @@ class Overlay:
         root.option_add("*TCombobox*Listbox.background", "#22252e")
         root.option_add("*TCombobox*Listbox.foreground", FG)
 
+        self.pics, self.tip = Pics(), Tip(root)
+        self.inv_names = self.data.inventory_names()
+        self.model = StateModel()  # scores from item records alone when the model is not there
+        self.damage = DamageModel(self.model)  # damage percentages; absent when its files are not there
+        self.speaker = Speaker()
+        self.last_shop: Shop | None = None
+        self.show_all = False
+        self.picked: str | None = None  # the build-path item whose parts are shown
+
+        def section(text: str) -> tk.Frame:
+            """A thin rule and a small heading; returns the heading row so things can sit on its right."""
+            tk.Frame(root, bg=LINE, height=1).pack(fill="x", padx=8, pady=(6, 3))
+            head = tk.Frame(root, bg=BG)
+            head.pack(fill="x", padx=8)
+            tk.Label(head, text=text, bg=BG, fg=GOLD, font=(UI, 8, "bold")).pack(side="left")
+            return head
+
+        def flat(parent, text, command, fg=FG, bg=LINE, size=9, bold=True, **kw) -> tk.Button:
+            return tk.Button(parent, text=text, command=command, bg=bg, fg=fg, activebackground="#3a3f4d", activeforeground=FG,
+                             bd=0, font=(UI, size, "bold") if bold else (UI, size), cursor="hand2", **kw)
+
+        # ---- title bar ----
         bar = tk.Frame(root, bg=BG)
         bar.pack(fill="x", padx=8, pady=(6, 2))
-        title = tk.Label(bar, text="MIDWAY SHOP", bg=BG, fg=GOLD, font=("Segoe UI", 9, "bold"))
+        title = tk.Label(bar, text="MIDWAY SHOP", bg=BG, fg=GOLD, font=(UI, 9, "bold"))
         title.pack(side="left")
         self.small = False
         self.min_btn = tk.Button(bar, text="–", command=self.toggle_small, bg=BG, fg=FG, bd=0, activebackground=BG,
-                                 activeforeground=GOLD, font=("Segoe UI", 10, "bold"), padx=6)
+                                 activeforeground=GOLD, font=(UI, 10, "bold"), padx=6)
         self.min_btn.pack(side="left", padx=(6, 0))
+        self.tip.attach(self.min_btn, f"Shrink to the title bar during a fight ({MIN_NAME})" if WINDOWS else "Shrink to the title bar")
         self.bar = bar
         tk.Button(bar, text="✕", command=self.quit, bg=BG, fg=MUTED, bd=0, activebackground=BG,
-                  activeforeground=RED, font=("Segoe UI", 9)).pack(side="right")
+                  activeforeground=RED, font=(UI, 9)).pack(side="right")
+        gear = tk.Button(bar, text="⚙", command=self._toggle_settings, bg=BG, fg=MUTED, bd=0, activebackground=BG,
+                         activeforeground=GOLD, font=(UI, 10))
+        gear.pack(side="right", padx=(0, 4))
+        self.tip.attach(gear, "Settings: type your gold, labels over the shop, read-out")
         for w in (bar, title):
             w.bind("<Button-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", lambda e: self._save())
 
+        # ---- who you are ----
         row = tk.Frame(root, bg=BG)
         row.pack(fill="x", padx=8, pady=2)
         self.hero_names = [n for _, n in self.data.heroes]
         self.hero_var = tk.StringVar(value=self.cfg.get("hero", self.hero_names[0]))
         self.diff_labels = [lab for _, lab in self.data.diffs]
         self.diff_var = tk.StringVar(value=self.cfg.get("diff", self.diff_labels[0]))
-        hero_box = ttk.Combobox(row, textvariable=self.hero_var, values=self.hero_names, state="readonly", width=17)
+        hero_box = ttk.Combobox(row, textvariable=self.hero_var, values=self.hero_names, state="readonly", width=20)
         hero_box.pack(side="left")
         diff_box = ttk.Combobox(row, textvariable=self.diff_var, values=self.diff_labels, state="readonly", width=9)
-        diff_box.pack(side="left", padx=(6, 0))
+        diff_box.pack(side="right")
+        self.tip.attach(hero_box, "Your hero. Set from the screen each time something is read.")
+        self.tip.attach(diff_box, "The difficulty you are playing. Set this yourself.")
         for b in (hero_box, diff_box):
             b.bind("<<ComboboxSelected>>", lambda e: (self._save(), self._fill_build()))
 
-        row2 = tk.Frame(root, bg=BG)
-        row2.pack(fill="x", padx=8, pady=2)
-        tk.Label(row2, text="Gold", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
+        # ---- the three reads ----
+        key = (lambda name: f"   {name}") if WINDOWS else (lambda name: "")
+        self.button = tk.Button(root, text="SHOP SUGGESTION" + key(HOTKEY_NAME), command=self.suggest, bg=GOLD, fg="#1b1500",
+                                activebackground="#ffd873", bd=0, font=(UI, 11, "bold"), padx=10, pady=6, cursor="hand2")
+        self.button.pack(fill="x", padx=8, pady=(6, 3))
+        reads = tk.Frame(root, bg=BG)
+        reads.pack(fill="x", padx=8, pady=(0, 2))
+        reads.columnconfigure(0, weight=1, uniform="r")
+        reads.columnconfigure(1, weight=1, uniform="r")
+        self.items_button = flat(reads, "Read my items" + key(ITEMS_NAME), self.read_items, pady=4)
+        self.items_button.grid(row=0, column=0, sticky="ew", padx=(0, 2))
+        self.souv_button = flat(reads, "Read souvenir" + key(SOUV_NAME), self.read_souvenir, pady=4)
+        self.souv_button.grid(row=0, column=1, sticky="ew", padx=(2, 0))
+        self.tip.attach(self.button, "With the shop open: reads it and says what to buy.")
+        self.tip.attach(self.items_button, "Reads the items on your HUD, and your augments if an item's augment panel is open.")
+        self.tip.attach(self.souv_button, "Hover a souvenir so its tooltip shows, then press: adds that souvenir.")
+
+        # ---- settings (hidden until the gear is pressed) ----
+        self.settings_open = False
+        self.settings = tk.Frame(root, bg=PANEL)
+        row2 = tk.Frame(self.settings, bg=PANEL)
+        row2.pack(fill="x", padx=6, pady=(4, 0))
+        tk.Label(row2, text="Gold", bg=PANEL, fg=FG, font=(UI, 8)).pack(side="left")
         self.gold_var = tk.StringVar()
         gold_entry = tk.Entry(row2, textvariable=self.gold_var, width=7, bg="#22252e", fg=FG, insertbackground=FG, bd=0,
                               font=("Consolas", 10))
         gold_entry.pack(side="left", padx=(4, 6), ipady=2)
         gold_entry.bind("<Button-1>", lambda e: gold_entry.focus_force(), add="+")
-        tk.Label(row2, text="blank = read from screen", bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
-
-        self.button = tk.Button(root, text=f"Shop suggestion  ({HOTKEY_NAME})" if WINDOWS else "Shop suggestion", command=self.suggest, bg=GOLD,
-                                fg="#1b1500", activebackground="#ffd873", bd=0, font=("Segoe UI", 11, "bold"),
-                                padx=10, pady=6, cursor="hand2")
-        self.button.pack(fill="x", padx=8, pady=(6, 3))
-        self.items_button = tk.Button(root, text=f"Read my items & augments  ({ITEMS_NAME})" if WINDOWS else "Read my items & augments",
-                                      command=self.read_items, bg="#2b2f3a", fg=FG, activebackground="#3a3f4d",
-                                      activeforeground=FG, bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2")
-        self.items_button.pack(fill="x", padx=8, pady=(0, 3))
-        self.souv_button = tk.Button(root, text=f"Read hovered souvenir  ({SOUV_NAME})" if WINDOWS else "Read hovered souvenir",
-                                     command=self.read_souvenir, bg="#2b2f3a", fg=FG, activebackground="#3a3f4d",
-                                     activeforeground=FG, bd=0, font=("Segoe UI", 9, "bold"), padx=10, pady=4, cursor="hand2")
-        self.souv_button.pack(fill="x", padx=8, pady=(0, 3))
+        tk.Label(row2, text="leave blank to read it from the screen", bg=PANEL, fg=MUTED, font=(UI, 8)).pack(side="left")
         self.labels_var = tk.BooleanVar(value=bool(self.cfg.get("labels", True)))
-        tk.Checkbutton(root, text="Show what was read, over the shop", variable=self.labels_var, bg=BG, fg=MUTED,
-                       selectcolor="#22252e", activebackground=BG, activeforeground=FG, bd=0, highlightthickness=0,
-                       font=("Segoe UI", 8), anchor="w", command=self._save).pack(fill="x", padx=6, pady=(0, 4))
+        self.speak_var = tk.BooleanVar(value=bool(self.cfg.get("speak", False)))
+        for text, var in (("Show what was read, over the shop", self.labels_var), ("Read the top pick out loud", self.speak_var)):
+            tk.Checkbutton(self.settings, text=text, variable=var, bg=PANEL, fg=FG, selectcolor="#22252e", activebackground=PANEL,
+                           activeforeground=FG, bd=0, highlightthickness=0, font=(UI, 8), anchor="w",
+                           command=self._save).pack(fill="x", padx=4)
 
-        self.status = tk.Label(root, text="Open the shop, then press the button.", bg=BG, fg=MUTED,
-                               font=("Segoe UI", 8), wraplength=250, justify="left", anchor="w")
-        self.status.pack(fill="x", padx=8)
+        # ---- the answer ----
+        self.status = tk.Label(root, text="Open the shop, then press Shop suggestion.", bg=BG, fg=MUTED,
+                               font=(UI, 8), wraplength=WIDTH, justify="left", anchor="w")
+        self.status.pack(fill="x", padx=8, pady=(2, 0))
         self.result = tk.Frame(root, bg=BG)
-        self.result.pack(fill="x", padx=8, pady=(2, 4))
+        self.result.pack(fill="x", padx=8, pady=(2, 0))
+        tk.Frame(self.result, bg=BG, width=WIDTH, height=1).pack()  # keeps the window one width
 
-        # What you own: used to skip duplicates and to value parts that combine with your items.
-        self.inv_names = self.data.inventory_names()
-        self.model = StateModel()  # scores from item records alone when the model is not there
+        # ---- build path ----
+        head = section("BUILD PATH")
+        self.goal_var = tk.StringVar(value="+ build around…")
+        self.goal_box = ttk.Combobox(head, textvariable=self.goal_var, values=[], width=22, state="readonly")
+        self.goal_box.pack(side="right")
+        self.goal_box.bind("<<ComboboxSelected>>", lambda e: self._add_goal())
+        self.tip.attach(self.goal_box, "Pick an ability or souvenir. The build and the shop suggestions then favour what goes with it.")
+        saved = self.cfg.get("goals") or {}
+        self.goals: list[tuple[str, str]] = [tuple(g) for g in saved.get("list", [])] if saved.get("hero") == self.hero_var.get() else []
+        self.goal_choices: dict[str, tuple[str, str]] = {}
+        self.plan = None
+        self.plan_key = None
+        self.path = tk.Frame(root, bg=BG)
+        self.path.pack(fill="x", padx=8, pady=(2, 0))
+
+        # ---- what you hold ----
         self.owned: list[str] = [n for n in self.cfg.get("owned", []) if n in self.inv_names]
         # Read from the screen by the "Read my items" button; kept until it is pressed again or "New run".
         self.auto: list[str] = [n for n in self.cfg.get("seen", []) if n in self.inv_names]
@@ -158,53 +288,41 @@ class Overlay:
             self.cfg["souv_text"] = True
         # Augments on your items, read whenever the item augment panel is open: internal name -> label
         self.augs: dict[str, str] = dict(self.cfg.get("augs", {}))
+        head = section("YOU HOLD")
         self.inv_open = False
-        self.inv_btn = tk.Button(root, text="", command=self._toggle_inv, bg="#22252e", fg=FG, bd=0,
-                                 activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
-        self.inv_btn.pack(fill="x", padx=8, pady=(0, 4))
+        self.inv_btn = flat(head, "edit ▸", self._toggle_inv, fg=MUTED, bg=BG, size=8, bold=False)
+        self.inv_btn.pack(side="right")
+        new_run = flat(head, "new run", self._clear_owned, fg=MUTED, bg=BG, size=8, bold=False)
+        new_run.pack(side="right", padx=(0, 6))
+        self.tip.attach(new_run, "Forget the items, souvenirs and augments noted for the last run.")
+        self.hold = tk.Frame(root, bg=BG)
+        self.hold.pack(fill="x", padx=8, pady=(2, 0))
         self.inv = tk.Frame(root, bg=BG)
         add = tk.Frame(self.inv, bg=BG)
         add.pack(fill="x")
         self.inv_var = tk.StringVar()
-        self.inv_box = ttk.Combobox(add, textvariable=self.inv_var, values=list(self.inv_names), width=24)
+        self.inv_box = ttk.Combobox(add, textvariable=self.inv_var, values=list(self.inv_names), width=28)
         self.inv_box.pack(side="left")
         self.inv_box.bind("<KeyRelease>", self._filter_inv)
         self.inv_box.bind("<Return>", lambda e: self._add_owned())
         self.inv_box.bind("<<ComboboxSelected>>", lambda e: self._add_owned())
         self.inv_box.bind("<Button-1>", lambda e: self.inv_box.focus_force(), add="+")
-        tk.Button(add, text="Add", command=self._add_owned, bg="#2b2f3a", fg=FG, bd=0, padx=6).pack(side="left", padx=4)
-        tk.Button(add, text="New run", command=self._clear_owned, bg="#2b2f3a", fg=MUTED, bd=0, padx=6).pack(side="left")
+        flat(add, "Add", self._add_owned, padx=6, size=8).pack(side="left", padx=4)
         self.chips = tk.Frame(self.inv, bg=BG)
         self.chips.pack(fill="x", pady=(3, 0))
-        self._draw_owned()
 
-        # Build around: abilities and souvenirs you choose; the model turns them into target items.
-        saved = self.cfg.get("goals") or {}
-        self.goals: list[tuple[str, str]] = [tuple(g) for g in saved.get("list", [])] if saved.get("hero") == self.hero_var.get() else []
-        self.plan = None
-        self.plan_key = None
-        self.plan_open = False
-        self.plan_btn = tk.Button(root, text="", command=self._toggle_plan, bg="#22252e", fg=FG, bd=0,
-                                  activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
-        self.plan_btn.pack(fill="x", padx=8, pady=(0, 4))
-        self.plan_frame = tk.Frame(root, bg=BG)
-        pick = tk.Frame(self.plan_frame, bg=BG)
-        pick.pack(fill="x")
-        self.goal_var = tk.StringVar()
-        self.goal_box = ttk.Combobox(pick, textvariable=self.goal_var, values=[], width=28, state="readonly")
-        self.goal_box.pack(side="left")
-        self.goal_box.bind("<<ComboboxSelected>>", lambda e: self._add_goal())
-        self.plan_body = tk.Frame(self.plan_frame, bg=BG)
-        self.plan_body.pack(fill="x", pady=(3, 0))
-        self.hero_var.trace_add("write", lambda *a: self.root.after(0, self._hero_changed))
-        self.diff_var.trace_add("write", lambda *a: self.root.after(0, self._draw_plan))
-        self._draw_plan()
-
+        # ---- records for this hero ----
+        tk.Frame(root, bg=LINE, height=1).pack(fill="x", padx=8, pady=(6, 2))
         self.build_open = False
-        self.build_btn = tk.Button(root, text="Best build ▸", command=self._toggle_build, bg="#22252e", fg=FG, bd=0,
-                                   activebackground="#2b2f3a", activeforeground=FG, font=("Segoe UI", 9), anchor="w", padx=8)
-        self.build_btn.pack(fill="x", padx=8, pady=(0, 8))
+        self.build_btn = flat(root, "Best souvenirs and augments on record ▸", self._toggle_build, fg=MUTED, bg=BG, size=8,
+                              bold=False, anchor="w")
+        self.build_btn.pack(fill="x", padx=8, pady=(0, 6))
         self.build = tk.Frame(root, bg=BG)
+
+        self.hero_var.trace_add("write", lambda *a: self.root.after(0, self._hero_changed))
+        self.diff_var.trace_add("write", lambda *a: self.root.after(0, self._draw_path))
+        self._draw_owned()
+        self._draw_path()
 
         root.update_idletasks()
         _add_exstyle(root, WS_EX_TOOLWINDOW)
@@ -212,7 +330,6 @@ class Overlay:
         if WINDOWS:
             threading.Thread(target=self._hotkey_loop, daemon=True).start()
         if demo:
-            root.after(300, self._toggle_build)
             root.after(1200, self.read_items if "--demo-items" in sys.argv else
                        self.read_souvenir if "--demo-souvenir" in sys.argv else self.suggest)
 
@@ -230,7 +347,8 @@ class Overlay:
                         seen=list(getattr(self, "auto", self.cfg.get("seen", []))), souv_text=True,
                         goals={"hero": self.hero_var.get(), "list": [list(g) for g in getattr(self, "goals", [])]}
                         if hasattr(self, "goals") else self.cfg.get("goals", {}),
-                        labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True))
+                        labels=bool(self.labels_var.get()) if hasattr(self, "labels_var") else self.cfg.get("labels", True),
+                        speak=bool(self.speak_var.get()) if hasattr(self, "speak_var") else self.cfg.get("speak", False))
         SETTINGS.write_text(json.dumps(self.cfg), encoding="utf-8")
 
     def _trigger_loop(self):
@@ -354,7 +472,7 @@ class Overlay:
             self.typed_gold = int(typed) if typed else None
             items, souvs = self._owned_sets()
             ranked = score(shop, self.data, hero, diff, gold=self.typed_gold, owned_items=items, owned_souvs=souvs,
-                           owned_augs=self.augs, use_hud=False, model=self.model, plan=self.current_plan())
+                           owned_augs=self.augs, use_hud=False, model=self.model, plan=self.current_plan(), damage=self.damage)
             self.root.after(0, self._show, shop, ranked, origin)
         except Exception as exc:  # noqa: BLE001
             msg = f"Could not read the shop: {exc}"
@@ -381,8 +499,6 @@ class Overlay:
 
         def done():
             self.status.config(text=text, fg=GREEN if ok else RED)
-            if not self.inv_open:
-                self._toggle_inv()
             self._draw_owned()
             self._fill_build()
             self._save()
@@ -438,71 +554,174 @@ class Overlay:
 
         self.root.after(0, done)
 
+    def _toggle_settings(self):
+        self.settings_open = not self.settings_open
+        if self.settings_open:
+            self.settings.pack(fill="x", padx=8, pady=(2, 2), before=self.status)
+        else:
+            self.settings.pack_forget()
+
     def _show(self, shop: Shop, ranked: list[Offer], origin):
-        self.last_shop = shop
-        for w in self.result.winfo_children():
-            w.destroy()
+        self.last_shop, self.last_ranked, self.show_all = shop, ranked, False
         if self.demo:
             print(f"demo: {len(ranked)} items, gold={shop.gold}, stage={shop.stage}, notes={shop.notes}", flush=True)
             self.root.after(900, self._demo_snapshot)
+        self._draw_result()
+        self._draw_path()
+        if not ranked:
+            return
+        top = ranked[0]
+        if self.speak_var.get() and not self.demo:
+            self.speaker.say(sentence(top.name if top.share > 0 else None, not shop.is_shop, shop.advice))
+        self._mark(ranked, top, origin)
+
+    def _offer_pic(self, o: Offer, w: int, dim: bool = False) -> tk.PhotoImage:
+        key = o.key if (o.key or "").startswith("item_") else ("aug" if o.kind == "aug" or "augment" in o.name.lower() else "souv")
+        return self.pics.get(key, w, dim=dim)
+
+    def _chips_row(self, parent: tk.Misc, o: Offer, choice: bool, bg: str) -> None:
+        chips = []
+        if o.model:
+            chips.append((f"{o.model:+.1f} win chance", GREEN if o.model > 0 else RED))
+        elif choice or o.record:
+            v = o.wpa if choice else o.record
+            chips.append((f"{v:+.1f} on record", GREEN if v > 0 else RED))
+        if abs(o.dmg) >= 1.0:
+            chips.append((f"{o.dmg:+.0f}% {self.damage_word}", ORANGE))
+        if o.plan:
+            chips.append(("IN YOUR PLAN", GOLD))
+        for start in range(0, len(chips), 2):  # two to a row, so the card never widens the window
+            row = tk.Frame(parent, bg=bg)
+            row.pack(anchor="w", pady=(2, 0))
+            for text, colour in chips[start:start + 2]:
+                tk.Label(row, text=text, bg="#0f1116", fg=colour, font=(UI, 8, "bold"), padx=4, pady=1).pack(side="left", padx=(0, 4))
+
+    def _extra_lines(self, o: Offer, choice: bool) -> list[tuple[str, str]]:
+        """Lines about what comes with the offer: its augment, a curse."""
+        out = []
+        rare = f" ({o.aug_rarity.lower()}, level {o.aug_level})" if o.aug_rarity else (f" (level {o.aug_level})" if o.aug_level > 1 else "")
+        if o.kind != "aug" and o.aug_name:
+            out.append((f"with {o.aug_name}{rare}", FG))
+        elif o.kind == "aug" and rare:
+            out.append((rare.strip(" ()").capitalize(), FG))
+        if o.curse:
+            out.append((f"{'costs' if choice else 'cursed'}: {o.curse}", RED))
+        return out
+
+    def _draw_result(self):
+        shop, ranked = self.last_shop, getattr(self, "last_ranked", [])
+        for w in self.result.winfo_children()[1:]:  # the first child only holds the width
+            w.destroy()
+        if shop is None:
+            return
         if not ranked:
             self.status.config(text=(shop.notes or ["No shop items found on screen."])[0], fg=RED)
             return
         choice = not shop.is_shop
+        plan = self.plan
+        self.damage_word = plan.damage_of if plan is not None and plan.goals and plan.damage_of else "damage"
+        # one line of facts about the read
         if choice:
-            self.status.config(text=f"{self.hero_var.get()} · choice screen · {len(ranked)} options", fg=MUTED)
-        if choice:
-            pass
-        elif self.typed_gold is not None:
-            gold = f"{self.typed_gold:,} gold (typed)"
-        elif shop.gold is not None:
-            gold = f"{shop.gold:,} gold"
+            self.status.config(text=f"{self.hero_var.get()}  ·  choice screen  ·  {len(ranked)} options", fg=MUTED)
         else:
-            gold = "gold not read: type it in"
-        if not choice:
+            gold = (f"{self.typed_gold:,} gold (typed)" if self.typed_gold is not None else
+                    f"{shop.gold:,} gold" if shop.gold is not None else "gold not read: type it under ⚙")
             stage = f"{shop.stage or '?'}" + (f"-{shop.sub}" if shop.sub else "")
-            how = (f" · win chance {shop.win_chance * 100:.0f}% (model)" if shop.win_chance is not None
-                   else "" if self.model.ok else " · item records only")
-            self.status.config(text=f"{self.hero_var.get()} · stage {stage} · {gold} · {len(ranked)} offers{how}",
+            how = (f"  ·  win chance {shop.win_chance * 100:.0f}% (model)" if shop.win_chance is not None
+                   else "" if self.model.ok else "  ·  item records only")
+            self.status.config(text=f"{self.hero_var.get()}  ·  stage {stage}  ·  {gold}{how}",
                                fg=MUTED if (self.typed_gold is not None or shop.gold is not None) else RED)
         top = ranked[0]
-        if top.share <= 0:
-            tk.Label(self.result, text="NONE LOOK GOOD" if choice else "SAVE YOUR GOLD", bg=BG, fg=RED,
-                     font=("Segoe UI", 13, "bold")).pack(anchor="w")
-            tk.Label(self.result, text="No option here has a positive record." if choice else "Nothing here beats keeping the gold.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 8)).pack(anchor="w")
+        good = top.share > 0
+        # ---- the top pick, as a card ----
+        card = tk.Frame(self.result, bg=PANEL, highlightbackground=GREEN if good else RED, highlightthickness=2)
+        card.pack(fill="x", pady=(2, 2))
+        if not good:
+            tk.Label(card, text="NONE LOOK GOOD" if choice else "SAVE YOUR GOLD", bg=PANEL, fg=RED, font=(UI, 14, "bold")).pack(
+                anchor="w", padx=8, pady=(6, 0))
+            tk.Label(card, text="No option here has a positive record." if choice else "Nothing in this shop beats keeping the gold.",
+                     bg=PANEL, fg=MUTED, font=(UI, 9)).pack(anchor="w", padx=8, pady=(0, 6))
         else:
-            tk.Label(self.result, text=f"{'TAKE' if choice else 'BUY'}  {top.name}", bg=BG, fg=GREEN,
-                     font=("Segoe UI", 13, "bold"), wraplength=300, justify="left").pack(anchor="w")
+            tk.Label(card, text="TAKE THIS" if choice else "BUY NOW", bg=PANEL, fg=GREEN, font=(UI, 8, "bold")).pack(
+                anchor="w", padx=8, pady=(5, 0))
+            body = tk.Frame(card, bg=PANEL)
+            body.pack(fill="x", padx=8, pady=(1, 7))
+            tk.Label(body, image=self._offer_pic(top, 66), bg=PANEL, bd=0).pack(side="left", anchor="n", pady=(3, 0))
+            text = tk.Frame(body, bg=PANEL)
+            text.pack(side="left", fill="x", expand=True, padx=(8, 0))
+            line = tk.Frame(text, bg=PANEL)
+            line.pack(fill="x")
+            if not choice:
+                tk.Label(line, text=f"{top.price:,}", bg=PANEL, fg=GOLD, font=(UI, 11, "bold")).pack(side="right", anchor="n")
+            tk.Label(line, text=top.name, bg=PANEL, fg=FG, font=(UI, 12, "bold"), wraplength=WIDTH - 150, justify="left",
+                     anchor="w").pack(side="left")
+            for extra, colour in self._extra_lines(top, choice):
+                tk.Label(text, text=extra, bg=PANEL, fg=colour, font=(UI, 9), wraplength=WIDTH - 96, justify="left").pack(anchor="w")
+            for why in reasons(top)[:2]:
+                tk.Label(text, text=why, bg=PANEL, fg=MUTED, font=(UI, 9), wraplength=WIDTH - 96, justify="left").pack(anchor="w")
+            self._chips_row(text, top, choice, PANEL)
         if shop.advice:
-            tk.Label(self.result, text="SAVE: " + shop.advice, bg=BG, fg=GOLD, font=("Segoe UI", 9, "bold"), wraplength=300,
-                     justify="left").pack(anchor="w", pady=(0, 2))
-        for o in ranked:
-            line = tk.Frame(self.result, bg=BG)
-            line.pack(fill="x", pady=1)
-            col = GREEN if o is top and o.share > 0 else (FG if o.share > 0 else MUTED)
-            tk.Label(line, text=f"{o.share:3.0f}", bg=BG, fg=col, width=4, anchor="e", font=("Consolas", 10, "bold")).pack(side="left")
-            bar = tk.Canvas(line, width=50, height=8, bg="#22252e", highlightthickness=0)
-            bar.create_rectangle(0, 0, 50 * o.share / 100, 8, fill=col, width=0)
-            bar.pack(side="left", padx=4)
-            tag = "" if o.affordable else "  (can't afford)"
-            if o.kind != "aug" and o.aug_name:
-                tag += f"\n   with {o.aug_name}"
-            if o.curse:
-                tag += f"\n   {'costs' if choice else 'cursed'}: {o.curse}"
-            if o.why:
-                tag += f"\n   {o.why}"
-            price = f"  {o.wpa:+.1f}" if choice else f"  {o.price:,}g"
-            tk.Label(line, text=f"{o.name}{price}{tag}", bg=BG, fg=col, font=("Segoe UI", 9), anchor="w",
-                     justify="left", wraplength=230).pack(side="left")
+            tk.Label(self.result, text="SAVE UP   " + shop.advice, bg="#3a2f10", fg=GOLD, font=(UI, 9, "bold"), wraplength=WIDTH - 14,
+                     justify="left", padx=6, pady=4, anchor="w").pack(fill="x", pady=(0, 2))
+        # ---- everything else, best first ----
+        rest = ranked[1:] if good else ranked
+        worth = [o for o in rest if o.share > 0]
+        shown = rest if self.show_all else worth[:LIST_SHOWN]
+        if shown:
+            tk.Label(self.result, text="ALSO GOOD" if good else "WHAT IS HERE", bg=BG, fg=GOLD, font=(UI, 8, "bold")).pack(
+                anchor="w", pady=(3, 0))
+        for o in shown:
+            dim = o.share <= 0 or not o.affordable
+            row = tk.Frame(self.result, bg=BG)
+            row.pack(fill="x", pady=1)
+            compact = self.show_all  # the full list keeps to one line each so it fits on the screen
+            pic = tk.Label(row, image=self._offer_pic(o, 30 if compact else 40, dim=dim), bg=BG, bd=0)
+            pic.pack(side="left", anchor="n", pady=1 if compact else 2)
+            score_box = tk.Frame(row, bg=BG)
+            score_box.pack(side="right", anchor="n", padx=(4, 0))
+            colour = MUTED if dim else FG
+            tk.Label(score_box, text=f"{o.share:.0f}", bg=BG, fg=colour, font=("Consolas", 11, "bold"), width=3, anchor="e").pack(anchor="e")
+            if not compact:
+                meter = tk.Canvas(score_box, width=34, height=4, bg=LINE, highlightthickness=0)
+                meter.create_rectangle(0, 0, 34 * min(100.0, o.share) / 100, 4, fill=GREEN if not dim else MUTED, width=0)
+                meter.pack(anchor="e")
+            text = tk.Frame(row, bg=BG)
+            text.pack(side="left", fill="x", expand=True, padx=(6, 0))
+            price = f"{o.wpa:+.1f}" if choice else f"{o.price:,}"
+            line = tk.Frame(text, bg=BG)
+            line.pack(fill="x")
+            tk.Label(line, text=o.name, bg=BG, fg=colour, font=(UI, 9, "bold"), anchor="w", wraplength=WIDTH - 150,
+                     justify="left").pack(side="left")
+            tk.Label(line, text=price, bg=BG, fg=GOLD if not dim else MUTED, font=(UI, 9)).pack(side="left", padx=(6, 0))
+            # one line under the name: the single most useful thing to know about this offer
+            notes = [("can't afford", RED)] if not o.affordable else []
+            if o.plan:
+                notes.append(("in your plan: " + o.plan.replace("in your plan: ", ""), GOLD))
+            notes += self._extra_lines(o, choice)
+            why = [w for w in reasons(o) if not o.plan or w.lower() != o.plan.replace("in your plan: ", "").lower()]
+            if abs(o.dmg) >= 1.0:
+                notes.append((f"{o.dmg:+.0f}% {self.damage_word}", ORANGE))
+            if why:
+                notes.append((why[0], MUTED))
+            for note, c in ([] if compact else notes[:1]):
+                tk.Label(text, text=note, bg=BG, fg=c if not dim or c == RED else MUTED, font=(UI, 8), anchor="w", wraplength=WIDTH - 100,
+                         justify="left").pack(anchor="w")
+            self.tip.attach(pic, "\n".join([o.name] + [n for n, _ in self._extra_lines(o, choice)] + reasons(o)))
+        hidden = len(rest) - len(shown)
+        if hidden > 0 or self.show_all:
+            text = "Show fewer ▴" if self.show_all else f"Show all {len(ranked)} ▾"
+            tk.Button(self.result, text=text, command=self._toggle_all, bg=BG, fg=MUTED, bd=0, activebackground=BG,
+                      activeforeground=FG, font=(UI, 8), cursor="hand2").pack(anchor="w")
         owned = list(dict.fromkeys(o.name for o in shop.offers if o.owned))
         if owned:
-            tk.Label(self.result, text="Already owned: " + ", ".join(owned), bg=BG, fg=MUTED, font=("Segoe UI", 8),
-                     wraplength=290, justify="left").pack(anchor="w", pady=(3, 0))
-        self._mark(ranked, top, origin)
+            tk.Label(self.result, text="Skipped, you own it: " + ", ".join(owned), bg=BG, fg=MUTED, font=(UI, 8),
+                     wraplength=WIDTH, justify="left").pack(anchor="w", pady=(2, 0))
 
-    # ---- what you own -----------------------------------------------------
-    # ---- build around ----------------------------------------------------
+    def _toggle_all(self):
+        self.show_all = not self.show_all
+        self._draw_result()
+
+    # ---- build path -------------------------------------------------------
     def _difficulty(self) -> int:
         key = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
         digits = "".join(ch for ch in key.split("-")[0] if ch.isdigit())
@@ -512,81 +731,142 @@ class Overlay:
         return next(k for k, n in self.data.heroes if n == self.hero_var.get())
 
     def current_plan(self):
-        """The plan for the goals picked, made again only when the hero, difficulty, goals or items change."""
-        if not self.goals or not self.model.ok:
+        """The build for this hero and the goals picked; made again only when something it rests on changes."""
+        if not self.model.ok:
             self.plan, self.plan_key = None, None
             return None
         items = self._owned_sets()[0]
         key = (self._hero_key(), self._difficulty(), tuple(self.goals), tuple(sorted(items)))
         if key != self.plan_key:
-            self.plan = planner.make_plan(self.model, self.data, key[0], key[1], self.goals, items)
+            self.plan = planner.make_plan(self.model, self.data, key[0], key[1], self.goals, items, self.damage)
             self.plan_key = key
         return self.plan
 
     def _hero_changed(self):
         if getattr(self, "_goal_hero", None) not in (None, self.hero_var.get()):
             self.goals = []  # abilities belong to a hero
-        self._draw_plan()
-
-    def _toggle_plan(self):
-        self.plan_open = not self.plan_open
-        if self.plan_open:
-            self.plan_frame.pack(fill="x", padx=8, pady=(0, 6), after=self.plan_btn)
-        else:
-            self.plan_frame.pack_forget()
-        self._draw_plan()
+            self.picked = None
+        self._draw_path()
 
     def _add_goal(self):
         goal = self.goal_choices.get(self.goal_var.get())
-        self.goal_var.set("")
+        self.goal_var.set("+ build around…")
+        self.goal_box.selection_clear()
         if goal and goal not in self.goals:
             self.goals.append(goal)
-        self._draw_plan()
+        self.picked = None
+        self._draw_path()
         self._save()
 
     def _drop_goal(self, goal):
         self.goals.remove(goal)
-        self._draw_plan()
+        self.picked = None
+        self._draw_path()
         self._save()
 
-    def _draw_plan(self):
+    def _pick(self, key: str):
+        self.picked = key
+        self._draw_path()
+
+    def _item_tip(self, key: str) -> str:
+        rec = self.data.items.get(key, {})
+        lines = [f"{self.data.item_name(key)}  ·  {rec.get('c') or 0:,} gold"] + list(rec.get("st") or [])
+        if rec.get("rec"):
+            lines.append("Made from: " + " + ".join(self.data.item_name(p) for p in rec["rec"][0]))
+        return "\n".join(lines)
+
+    def _draw_path(self):
+        """The build path: what you have finished, then the items to aim for, then the parts of the next one."""
         self._goal_hero = self.hero_var.get()
-        self.plan_btn.config(text=f"Build around ({len(self.goals)}) " + ("▾" if self.plan_open else "▸"))
-        if not self.plan_open:
-            return
-        for w in self.plan_body.winfo_children():
+        for w in self.path.winfo_children():
             w.destroy()
         if not self.model.ok:
-            tk.Label(self.plan_body, text=f"Needs the model: {self.model.why_not}.", bg=BG, fg=RED, font=("Segoe UI", 8),
-                     wraplength=290, justify="left").pack(anchor="w")
+            tk.Label(self.path, text=f"Needs the model: {self.model.why_not}.", bg=BG, fg=RED, font=(UI, 8),
+                     wraplength=WIDTH, justify="left").pack(anchor="w")
             return
         self.goal_choices = planner.goal_choices(self.model, self.data, self._hero_key())
         self.goal_box.config(values=list(self.goal_choices))
-        labels = {g: lab for lab, g in self.goal_choices.items()}
-        if not self.goals:
-            tk.Label(self.plan_body, text="Pick an ability or souvenir to build around. Suggestions then favour what goes with it.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
-            return
-        for g in self.goals:
-            tk.Button(self.plan_body, text=f"{labels.get(g, g[1])} ✕", command=lambda g=g: self._drop_goal(g), bg="#2b2f3a",
-                      fg=GOLD, bd=0, font=("Segoe UI", 8), padx=4, anchor="w").pack(anchor="w", pady=1)
+        labels = {g: lab.split(": ", 1)[1] for lab, g in self.goal_choices.items()}
         plan = self.current_plan()
-        if plan is None:
+        if self.goals:
+            chips = tk.Frame(self.path, bg=BG)
+            chips.pack(fill="x", pady=(0, 2))
+            tk.Label(chips, text="around", bg=BG, fg=MUTED, font=(UI, 8)).pack(side="left")
+            for g in self.goals:
+                tk.Button(chips, text=f"{labels.get(g, g[1])} ✕", command=lambda g=g: self._drop_goal(g), bg=LINE, fg=GOLD, bd=0,
+                          font=(UI, 8, "bold"), padx=4, cursor="hand2").pack(side="left", padx=(4, 0))
+        if plan is None or not plan.targets:
+            tk.Label(self.path, text="No build to suggest for this hero yet.", bg=BG, fg=MUTED, font=(UI, 8)).pack(anchor="w")
             return
-        tk.Label(self.plan_body, text="TARGET ITEMS", bg=BG, fg=GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
-        for key, gain, extra in plan.targets:
-            line = tk.Frame(self.plan_body, bg=BG)
-            line.pack(fill="x")
-            tk.Label(line, text=f"{gain:+.1f}", bg=BG, fg=GREEN, width=5, anchor="e", font=("Consolas", 9)).pack(side="left")
-            note = f"  ({extra:+.1f} from your plan)" if abs(extra) >= 0.3 else ""
-            tk.Label(line, text=self.data.item_name(key) + note, bg=BG, fg=FG, font=("Segoe UI", 9), anchor="w").pack(side="left", padx=4)
+        owned = self._owned_sets()[0]
+        done = [k for k in owned if k in self.data.items and self.data.items[k].get("r") != "base"]
+        in_shop = {o.key for o in self.last_shop.offers if not o.owned and o.key} if self.last_shop is not None else set()
+        targets = [t for t in plan.targets][: max(3, 8 - len(done))]
+        if self.picked not in [t[0] for t in targets]:
+            self.picked = next((t[0] for t in targets if t[0] in in_shop), targets[0][0])
+        strip = tk.Frame(self.path, bg=BG)
+        strip.pack(fill="x")
+        for k in done[:8 - len(targets)]:
+            cell = tk.Frame(strip, bg=BG)
+            cell.pack(side="left", padx=(0, 3))
+            pic = tk.Label(cell, image=self.pics.get(k, 36, tick=True), bg=BG, bd=0, highlightthickness=2, highlightbackground=BG)
+            pic.pack()
+            tk.Label(cell, text="have", bg=BG, fg=GREEN, font=(UI, 7)).pack()
+            self.tip.attach(pic, self._item_tip(k))
+        for n, (k, gain, extra, dmg) in enumerate(targets, 1):
+            cell = tk.Frame(strip, bg=BG)
+            cell.pack(side="left", padx=(0, 3))
+            pic = tk.Label(cell, image=self.pics.get(k, 36, bar=k in in_shop), bg=BG, bd=0, highlightthickness=2,
+                           highlightbackground=FG if k == self.picked else BG, cursor="hand2")
+            pic.pack()
+            pic.bind("<Button-1>", lambda e, k=k: self._pick(k))
+            tk.Label(cell, text=str(n), bg=BG, fg=FG if k == self.picked else MUTED, font=(UI, 7, "bold")).pack()
+            self.tip.attach(pic, self._item_tip(k) + ("\nOn sale in this shop." if k in in_shop else "") + "\nClick to see its parts.")
+        # ---- the picked item and its parts ----
+        k, gain, extra, dmg = next(t for t in targets if t[0] == self.picked)
+        rec = self.data.items[k]
+        box = tk.Frame(self.path, bg=PANEL)
+        box.pack(fill="x", pady=(3, 0))
+        line = tk.Frame(box, bg=PANEL)
+        line.pack(fill="x", padx=6, pady=(4, 0))
+        tk.Label(line, text=self.data.item_name(k), bg=PANEL, fg=FG, font=(UI, 10, "bold")).pack(side="left")
+        tk.Label(line, text=f"{rec.get('c') or 0:,}", bg=PANEL, fg=GOLD, font=(UI, 9)).pack(side="left", padx=(6, 0))
+        if k in in_shop:
+            tk.Label(line, text="IN THIS SHOP", bg="#3a2f10", fg=GOLD, font=(UI, 7, "bold"), padx=3).pack(side="right")
+        facts = [f"{gain:+.1f} win chance"]
+        if abs(extra) >= 0.3:
+            facts.append(f"{extra:+.1f} of it from what you build around")
+        if plan.damage_of and abs(dmg) >= 1.0:
+            facts.append(f"{dmg:+.0f}% {plan.damage_of}")
+        tk.Label(box, text="  ·  ".join(facts), bg=PANEL, fg=GREEN, font=(UI, 8), wraplength=WIDTH - 14, justify="left").pack(
+            anchor="w", padx=6)
+        options = rec.get("rec") or []
+        if options:
+            parts = max(options, key=lambda opt: sum(p in owned for p in opt))
+            need = tk.Frame(box, bg=PANEL)
+            need.pack(fill="x", padx=6, pady=(3, 5))
+            missing = []
+            for p in parts:
+                has = p in owned
+                pic = tk.Label(need, image=self.pics.get(p, 30, tick=has, bar=(not has and p in in_shop)), bg=PANEL, bd=0)
+                pic.pack(side="left", padx=(0, 3))
+                self.tip.attach(pic, self._item_tip(p) + ("\nYou have it." if has else "\nOn sale in this shop." if p in in_shop else ""))
+                if not has:
+                    missing.append(self.data.item_name(p) + (" (here)" if p in in_shop else ""))
+            tk.Label(need, text=("Still need: " + ", ".join(missing)) if missing else "You have every part.", bg=PANEL,
+                     fg=MUTED if missing else GREEN, font=(UI, 8), wraplength=WIDTH - 30 - 34 * len(parts), justify="left").pack(
+                side="left", padx=(3, 0))
+        else:
+            tk.Label(box, text="Sold whole, as a shop card.", bg=PANEL, fg=MUTED, font=(UI, 8)).pack(anchor="w", padx=6, pady=(2, 5))
         for text in plan.evidence:
-            tk.Label(self.plan_body, text=text, bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
+            tk.Label(self.path, text=text, bg=BG, fg=MUTED, font=(UI, 7), wraplength=WIDTH, justify="left").pack(anchor="w")
+        tk.Label(self.path, text="tick: you have it     gold bar: on sale in this shop     click a picture for its parts", bg=BG,
+                 fg=MUTED, font=(UI, 7)).pack(anchor="w")
 
     def _toggle_inv(self):
         self.inv_open = not self.inv_open
         if self.inv_open:
-            self.inv.pack(fill="x", padx=8, pady=(0, 6), after=self.inv_btn)
+            self.inv.pack(fill="x", padx=8, pady=(2, 4), after=self.hold)
         else:
             self.inv.pack_forget()
         self._draw_owned()
@@ -621,23 +901,47 @@ class Overlay:
 
     def _draw_owned(self):
         auto = list(dict.fromkeys(n for n in self.auto if n not in self.owned))
-        self.inv_btn.config(text=f"My items & souvenirs ({len(self.owned) + len(auto) + len(self.augs)}) " + ("▾" if self.inv_open else "▸"))
+        self.inv_btn.config(text="edit ▾" if self.inv_open else "edit ▸")
+        # the summary everyone sees: item pictures, then souvenirs and augments in words
+        for w in self.hold.winfo_children():
+            w.destroy()
+        names = list(dict.fromkeys(self.owned + auto))
+        items = [n for n in names if self.inv_names[n][0] == "item"]
+        souvs = [n for n in names if self.inv_names[n][0] == "souv"]
+        if not names and not self.augs:
+            tk.Label(self.hold, text="Nothing noted yet. Press Read my items with your HUD in view.", bg=BG, fg=MUTED,
+                     font=(UI, 8), wraplength=WIDTH, justify="left").pack(anchor="w")
+        if items:
+            strip = tk.Frame(self.hold, bg=BG)
+            strip.pack(fill="x")
+            for n in items[:9]:
+                pic = tk.Label(strip, image=self.pics.get(self.inv_names[n][1], 32), bg=BG, bd=0)
+                pic.pack(side="left", padx=(0, 3))
+                self.tip.attach(pic, n)
+            if len(items) > 9:
+                tk.Label(strip, text=f"+{len(items) - 9}", bg=BG, fg=MUTED, font=(UI, 8)).pack(side="left")
+        if souvs:
+            tk.Label(self.hold, text="Souvenirs: " + ", ".join(souvs), bg=BG, fg=GOLD, font=(UI, 8), wraplength=WIDTH,
+                     justify="left").pack(anchor="w", pady=(2, 0))
+        if self.augs:
+            tk.Label(self.hold, text=f"Augments ({len(self.augs)}): " + ", ".join(self.augs.values()), bg=BG, fg=GREEN,
+                     font=(UI, 8), wraplength=WIDTH, justify="left").pack(anchor="w")
+        # the editor, shown by "edit"
         for w in self.chips.winfo_children():
             w.destroy()
-        for k, label in enumerate(self.augs.values()):
-            tk.Label(self.chips, text=f"augment: {label}", bg=BG, fg=GREEN, font=("Segoe UI", 8), anchor="w", wraplength=290,
-                     justify="left").grid(row=100 + k, column=0, columnspan=2, sticky="w", pady=1)
         for j, name in enumerate(auto):
             souv = self.inv_names.get(name, ("item",))[0] == "souv"
             tk.Button(self.chips, text=f"{name} · seen ✕", command=lambda n=name: (self.auto.remove(n), self._draw_owned(), self._save()),
-                      bg=BG, fg=GOLD if souv else MUTED, bd=0, font=("Segoe UI", 8), anchor="w", activebackground=BG
+                      bg=BG, fg=GOLD if souv else MUTED, bd=0, font=(UI, 8), anchor="w", activebackground=BG
                       ).grid(row=j // 2, column=j % 2, sticky="w", padx=(0, 6), pady=1)
         base = (len(auto) + 1) // 2
         for i, name in enumerate(self.owned):
             souv = self.inv_names[name][0] == "souv"
             tk.Button(self.chips, text=f"{name} ✕", command=lambda n=name: (self.owned.remove(n), self._draw_owned(), self._save()),
-                      bg="#2b2f3a", fg=GOLD if souv else FG, bd=0, font=("Segoe UI", 8), padx=4, anchor="w"
+                      bg=LINE, fg=GOLD if souv else FG, bd=0, font=(UI, 8), padx=4, anchor="w"
                       ).grid(row=base + i // 2, column=i % 2, sticky="w", padx=(0, 4), pady=1)
+        if hasattr(self, "path"):
+            self._draw_path()
 
     def _owned_sets(self) -> tuple[set[str], set[int]]:
         kinds = [self.inv_names[n] for n in list(self.owned) + self.auto if n in self.inv_names]
@@ -646,7 +950,7 @@ class Overlay:
     # ---- best build -------------------------------------------------------
     def _toggle_build(self):
         self.build_open = not self.build_open
-        self.build_btn.config(text="Best build ▾" if self.build_open else "Best build ▸")
+        self.build_btn.config(text="Best souvenirs and augments on record " + ("▾" if self.build_open else "▸"))
         if self.build_open:
             self._fill_build()
             self.build.pack(fill="x", padx=8, pady=(0, 8))
@@ -661,17 +965,17 @@ class Overlay:
         hero = next(k for k, n in self.data.heroes if n == self.hero_var.get())
         diff = next(k for k, lab in self.data.diffs if lab == self.diff_var.get())
         tk.Label(self.build, text=f"Highest win-rate gain for {self.hero_var.get()} ({self.diff_var.get()})", bg=BG,
-                 fg=MUTED, font=("Segoe UI", 8), wraplength=290, justify="left").pack(anchor="w")
+                 fg=MUTED, font=(UI, 8), wraplength=290, justify="left").pack(anchor="w")
         for section, rows in self.data.best_build(hero, diff, owned_souvs=self._owned_sets()[1]).items():
             if not rows:
                 continue
-            tk.Label(self.build, text=section.upper(), bg=BG, fg=GOLD, font=("Segoe UI", 8, "bold")).pack(anchor="w", pady=(4, 0))
+            tk.Label(self.build, text=section.upper(), bg=BG, fg=GOLD, font=(UI, 8, "bold")).pack(anchor="w", pady=(4, 0))
             for name, wpa in rows:
                 line = tk.Frame(self.build, bg=BG)
                 line.pack(fill="x")
                 tk.Label(line, text=f"{wpa:+.1f}", bg=BG, fg=GREEN if wpa > 0 else RED, width=5, anchor="e",
                          font=("Consolas", 9)).pack(side="left")
-                tk.Label(line, text=name, bg=BG, fg=FG, font=("Segoe UI", 9), anchor="w").pack(side="left", padx=4)
+                tk.Label(line, text=name, bg=BG, fg=FG, font=(UI, 9), anchor="w").pack(side="left", padx=4)
 
     # ---- marks drawn over the shop --------------------------------------
     def _label_read(self, shop: Shop, origin):
@@ -688,7 +992,7 @@ class Overlay:
             m.overrideredirect(True)
             m.attributes("-topmost", True)
             m.attributes("-alpha", 0.9)
-            tk.Label(m, text=text, bg="#06283a", fg="#8fe3ff", font=("Segoe UI", 8), padx=3, pady=0, justify="left").pack()
+            tk.Label(m, text=text, bg="#06283a", fg="#8fe3ff", font=(UI, 8), padx=3, pady=0, justify="left").pack()
             m.update_idletasks()
             m.geometry(f"+{int(ox + o.x)}+{int(oy + o.y + o.h + 2)}")
             _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)
@@ -709,7 +1013,7 @@ class Overlay:
             m.attributes("-topmost", True)
             m.attributes("-alpha", 0.92)
             tk.Label(m, text=f"{o.share:.0f}", bg=GREEN if best else "#2b2f3a", fg="#06200f" if best else FG,
-                     font=("Segoe UI", 13 if best else 10, "bold"), padx=6, pady=1).pack()
+                     font=(UI, 13 if best else 10, "bold"), padx=6, pady=1).pack()
             m.update_idletasks()
             m.geometry(f"+{int(ox + o.x - m.winfo_width() * 0.5)}+{int(oy + o.y - m.winfo_height() * 0.5)}")
             _add_exstyle(m, WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)  # clicks pass through

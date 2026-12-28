@@ -509,5 +509,19 @@ class PlannerTests(unittest.TestCase):
                          ["item_dark_carnival_affix_relic_veil_of_avernus_barrier"])
 
 
+class DamageModelHelperTests(unittest.TestCase):
+    def test_hero_abilities_match_the_overlay_grouping(self) -> None:
+        try:
+            from analysis import damage_model
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        pre = "aug:item_dark_carnival_affix_"
+        vocab = {pre + "mars_spear_dc_damage": 0, pre + "mars_spear_dc_level": 1, pre + "mars_bulwark_dc_level": 2,
+                 pre + "sniper_take_aim_level": 3, pre + "sniper_take_aim_attack_range": 4, "item:item_blink": 5}
+        self.assertEqual(damage_model.hero_abilities(vocab, "npc_dota_hero_mars"), ["bulwark", "spear"])
+        self.assertEqual(damage_model.hero_abilities(vocab, "npc_dota_hero_sniper"), ["take_aim"])
+        self.assertEqual(damage_model.r2(damage_model.np.array([1.0, 2.0, 3.0]), damage_model.np.array([1.0, 2.0, 3.0])), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
